@@ -1,26 +1,854 @@
-/**
- * RSI overview — Client half.
- *
- * Registers one sidebar entry plus the matching main panel. Both are read-only:
- * the panel fetches a JSON snapshot from this plugin's own Host route and never
- * calls a mutating tool, so approving, adopting and re-running stay in the
- * conversation with the `rsi-*` tools.
- *
- * No Harness Client package is required here; only `react` and the `slots`
- * service. Styles are inline or scoped to this component's own subtree, and
- * every registration is an effect of `ctx.slots.inject`, so unloading the
- * plugin removes exactly the entry and the panel.
- */
-(function () {
-  'use strict';
+// RSI 工具包客户端模块：
+// 1) 左侧一级菜单「RSI 改进」+ 主页面（真实经验教训、自改进闭环、12 工具速查、对话提示）
+// 2) 会话侧栏「RSI 改进」审核指引 section
+// Electron 客户端没有通用 host RPC 网关，页面提供操作指引；实时数据与批准/拒绝均经对话里的 rsi-* 工具 + .rsi 文件完成。
+window.__ModuleLoader__.load({
+  id: 'dsh-rsi',
+  factory(require) {
+    const React = require('react')
+    const h = React.createElement
+    const RSI_VERSION = '1.7.0'
 
-  var LOADER = typeof window !== 'undefined' ? window.__ModuleLoader__ : null;
-  if (!LOADER || typeof LOADER.load !== 'function') return;
+    const STEPS = [
+      { num: '01', title: '规划', body: '固定统一任务 T、变体与评分表；登记 repeats、budget 与父代血缘。' },
+      { num: '02', title: '探测', body: '每个变体 × 第 k 次由独立子代理执行；产出隔离在各自 probe 目录。' },
+      { num: '03', title: '判分', body: 'rsi-collect 校验 rubric 哈希后机器评分；rsi-compare 做目录级 diff。' },
+      { num: '04', title: '沉淀', body: '失败自动成为证据；提案经审核才可采纳，先备份、冒烟，失败自动回滚。' },
+    ]
 
-  LOADER.load({
-    id: 'dsh-rsi',
-    factory: function factory(require) {
-      var React = require('react');
+    const TOOL_GROUPS = [
+      {
+        id: 'experiment',
+        title: '实验与对比',
+        hint: 'Propose · Probe · Compare',
+        glyph: 'loop',
+        tools: [
+          { name: 'rsi-plan', desc: '建立任务、变体、预算与评分表' },
+          { name: 'rsi-run', desc: '查看各变体 × 重复的状态与补跑指令' },
+          { name: 'rsi-collect', desc: '逐次评分，按通过率与均值判定' },
+          { name: 'rsi-compare', desc: '对比两个变体产出并回写裁判' },
+          { name: 'rsi-audit', desc: '审计 probe 是否越界写入' },
+          { name: 'rsi-archive', desc: '归档 / 恢复实验，保留血缘' },
+        ],
+      },
+      {
+        id: 'memory',
+        title: '证据与记忆',
+        hint: 'Reflect · Review · Adopt',
+        glyph: 'shield',
+        tools: [
+          { name: 'rsi-evidence', desc: '读取脱敏后的失败证据' },
+          { name: 'rsi-propose', desc: '基于证据起草改进提案' },
+          { name: 'rsi-review', desc: '审核提案：approve / reject' },
+          { name: 'rsi-adopt', desc: '备份、采纳、冒烟与自动回滚' },
+          { name: 'rsi-lesson', desc: '追加或查看 harness 教训库' },
+          { name: 'rsi-status', desc: '汇总实验、教训、提案与状态' },
+        ],
+      },
+    ]
+
+    const PROMPTS = [
+      { label: '开始实验', text: '用 RSI 做一轮改进实验，目标是……' },
+      { label: '查看状态', text: '查看 RSI 状态，并结合最近失败证据给出下一步建议' },
+      { label: '审核采纳', text: '根据证据起草提案，审核后采纳并跑冒烟验证' },
+    ]
+
+    const OV_CATEGORY_LABELS = {
+      profile: '画像',
+      soul: '核心设定',
+      preferences: '偏好',
+      entities: '实体',
+      events: '事件',
+      cases: '案例',
+      experiences: '经验',
+      trajectories: '轨迹',
+      patterns: '模式',
+      tools: '工具',
+      skills: '技能',
+      other: '其他',
+    }
+    const OV_CHECK_LABELS = {
+      agfs: '存储',
+      vectordb: '向量库',
+      api_key_manager: '密钥管理',
+      embedding: '嵌入',
+      ollama: '本地模型',
+      filesystem: '文件系统',
+    }
+    const OV_TASK_LABELS = {
+      running: '运行中',
+      pending: '等待中',
+      completed: '已完成',
+      failed: '失败',
+      cancelled: '已取消',
+    }
+
+    const RSI_CSS = `
+.rsi-page{--rsi-radius:16px;--dsh-scrollbar-width:9px;--dsh-scrollbar-thumb-border:2px;position:relative;display:block;width:100%;height:100%;min-width:0;min-height:0;box-sizing:border-box;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:13px;line-height:1.55;text-align:left}
+.rsi-page-inner{position:relative;width:100%;max-width:1160px;margin:0 auto;padding:32px 36px 64px;box-sizing:border-box}
+.rsi-page *{box-sizing:border-box}
+.rsi-hero{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:24px;flex-wrap:wrap;padding:28px;border:1px solid var(--dsw-alias-border-l1);border-radius:20px;background:var(--dsw-alias-bg-layer-1);overflow:hidden}
+.rsi-hero::after{content:'';position:absolute;right:-96px;top:-130px;width:320px;height:320px;border-radius:50%;background:var(--dsw-alias-bg-layer-2);opacity:.7;pointer-events:none}
+.rsi-hero-main{position:relative;z-index:1;display:flex;align-items:flex-start;gap:18px;min-width:0}
+.rsi-mark{display:inline-flex;align-items:center;justify-content:center;flex:none;width:52px;height:52px;border-radius:15px;color:#ffffff;background:linear-gradient(135deg,#1f6feb 0%,#3b82f6 55%,#7aa7ff 100%);box-shadow:0 8px 22px rgba(31,111,235,.26)}
+.rsi-eyebrow{margin-bottom:3px;color:var(--dsw-alias-brand-primary);font-size:10.5px;font-weight:700;letter-spacing:.16em;line-height:1.5}
+.rsi-hero h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1.25}
+.rsi-hero p{max-width:670px;margin:8px 0 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.75}
+.rsi-badges{position:relative;z-index:1;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.rsi-pill{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11.5px;font-weight:600;white-space:nowrap}
+.rsi-pill-live{border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-state-success-primary)}
+.rsi-pill-count{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}
+.rsi-live-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor}
+.rsi-section{margin-top:28px}
+.rsi-lesson-section{margin-top:24px}
+.rsi-section-head{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 14px;margin-bottom:12px}
+.rsi-lessons-head{align-items:center}
+.rsi-lessons-title-wrap{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.rsi-lessons-tools{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.rsi-count-badge{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:11px;font-weight:600;line-height:1;white-space:nowrap}
+.rsi-refresh{display:inline-flex;align-items:center;justify-content:center;gap:6px;height:30px;padding:0 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:8px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:11.5px;font-weight:600;line-height:1;cursor:pointer;transition:border-color .15s,opacity .15s}
+.rsi-refresh:hover:not(:disabled){border-color:var(--dsw-alias-border-l2)}
+.rsi-refresh:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.rsi-refresh:disabled{opacity:.6;cursor:default}
+.rsi-spin{animation:rsi-spin 1s linear infinite}
+@keyframes rsi-spin{to{transform:rotate(360deg)}}
+.rsi-state{display:flex;align-items:flex-start;gap:12px;padding:22px 24px;border:1px dashed var(--dsw-alias-border-l2);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-secondary);font-size:12.5px;line-height:1.7}
+.rsi-state strong{display:block;margin-bottom:3px;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:650}
+.rsi-state p{margin:0}
+.rsi-state-loading>svg{flex:none;margin-top:2px;color:var(--dsw-alias-brand-primary)}
+.rsi-empty-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:40px;height:40px;border-radius:12px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-brand-primary)}
+.rsi-state-hint{margin-top:5px!important;font-size:11.5px}
+.rsi-state-error{border-style:solid;border-color:var(--dsw-alias-state-error-primary)}
+.rsi-state-error strong{color:var(--dsw-alias-state-error-primary)}
+.rsi-lesson-groups{display:flex;flex-direction:column;gap:12px}
+.rsi-lesson-group{border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);overflow:hidden}
+.rsi-workspace-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 20px;padding:13px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
+.rsi-workspace-title{display:flex;align-items:center;gap:9px;min-width:0}
+.rsi-workspace-indicator{width:8px;height:8px;border-radius:50%;background:var(--dsw-alias-brand-primary);flex:none}
+.rsi-workspace-title h3{margin:0;font-size:13px;font-weight:650;line-height:1.5;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rsi-workspace-count{padding:2px 8px;border-radius:999px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:10.5px;font-weight:600;line-height:1.6;white-space:nowrap}
+.rsi-workspace-meta{display:flex;align-items:center;gap:10px;min-width:0;color:var(--dsw-alias-label-secondary);font-size:11px}
+.rsi-workspace-meta code{min-width:0;max-width:480px;padding:2px 6px;border-radius:5px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:10.5px;line-height:1.6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rsi-workspace-time{font-variant-numeric:tabular-nums;white-space:nowrap}
+.rsi-lesson-list{display:flex;flex-direction:column}
+.rsi-lesson{display:flex;flex-direction:column;gap:7px;padding:15px 18px;border-bottom:1px solid var(--dsw-alias-border-l1)}
+.rsi-lesson:last-child{border-bottom:0}
+.rsi-lesson-head{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
+.rsi-tag{display:inline-flex;align-items:center;height:21px;padding:0 8px;border:1px solid var(--dsw-alias-border-l1);border-radius:6px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-brand-primary);font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:10.5px;font-weight:650;line-height:1}
+.rsi-lesson-time{color:var(--dsw-alias-label-secondary);font-size:11px;font-variant-numeric:tabular-nums}
+.rsi-lesson-text{margin:0;color:var(--dsw-alias-label-primary);font-size:12.5px;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap}
+.rsi-group-error{padding:16px 18px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
+.rsi-truncated{margin:0;padding:10px 18px;border-top:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:11px}
+.rsi-section-title{margin:0;font-size:14px;font-weight:650}
+.rsi-section-note{color:var(--dsw-alias-label-secondary);font-size:11.5px}
+.rsi-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:12px}
+.rsi-step{padding:18px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.rsi-step-num{margin-bottom:8px;color:var(--dsw-alias-brand-primary);font-size:11px;font-weight:700;letter-spacing:.08em;line-height:1.2}
+.rsi-step h3{margin:0 0 5px;font-size:13.5px;font-weight:650;line-height:1.4}
+.rsi-step p{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
+.rsi-tool-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(390px,1fr));gap:14px}
+.rsi-tool-group{padding:19px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);min-width:0}
+.rsi-group-head{display:flex;align-items:center;gap:9px;margin-bottom:13px}
+.rsi-group-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-brand-primary)}
+.rsi-group-head h3{margin:0;font-size:13px;font-weight:650;white-space:nowrap}
+.rsi-group-hint{margin-left:auto;color:var(--dsw-alias-label-secondary);font-size:10.5px;letter-spacing:.02em;white-space:nowrap}
+.rsi-tools{display:grid;grid-template-columns:repeat(auto-fit,minmax(200px,1fr));gap:8px}
+.rsi-tool{min-width:0;padding:10px 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-base)}
+.rsi-tool code{display:block;margin-bottom:3px;color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:11.5px;font-weight:650;line-height:1.5}
+.rsi-tool p{margin:0;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.55}
+.rsi-start{display:grid;grid-template-columns:minmax(220px,.85fr) minmax(340px,1.45fr);gap:24px;margin-top:20px;padding:22px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1)}
+.rsi-start h3{margin:0 0 7px;font-size:14px;font-weight:650;line-height:1.4}
+.rsi-start p{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.75}
+.rsi-prompts{display:flex;flex-direction:column;gap:8px;min-width:0}
+.rsi-prompt{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-base);font-size:12px;line-height:1.65}
+.rsi-prompt-label{flex:none;margin-top:1px;color:var(--dsw-alias-brand-primary);font-size:10.5px;font-weight:650;white-space:nowrap}
+.rsi-prompt-text{min-width:0;color:var(--dsw-alias-label-primary)}
+.rsi-foot{display:flex;align-items:center;flex-wrap:wrap;gap:6px 10px;margin-top:18px;padding:0 2px;color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:1.7}
+.rsi-foot code{padding:1px 5px;border-radius:5px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:11px}
+.rsi-foot-sep{opacity:.45}
+.rsi-ov-card{border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);overflow:hidden}
+.rsi-ov-status{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:10px 18px;padding:14px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
+.rsi-ov-status-main{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.rsi-ov-endpoint{display:inline-flex;align-items:center;min-width:0;max-width:360px;padding:2px 7px;border-radius:5px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:10.5px;line-height:1.6;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rsi-ov-checks{display:flex;align-items:center;flex-wrap:wrap;gap:6px 12px}
+.rsi-ov-check{display:inline-flex;align-items:center;gap:5px;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.5;white-space:nowrap}
+.rsi-ov-check .rsi-live-dot{width:5px;height:5px;color:var(--dsw-alias-state-success-primary)}
+.rsi-ov-check-bad{color:var(--dsw-alias-state-error-primary)}
+.rsi-ov-check-bad .rsi-live-dot{background:var(--dsw-alias-state-error-primary)}
+.rsi-ov-body{padding:16px 18px 18px}
+.rsi-ov-filters{display:flex;flex-wrap:wrap;gap:7px;margin-bottom:14px}
+.rsi-ov-filter{display:inline-flex;align-items:center;gap:6px;height:27px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:11px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;transition:border-color .15s,color .15s,background .15s}
+.rsi-ov-filter:hover{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}
+.rsi-ov-filter:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.rsi-ov-filter-active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-brand-primary)}
+.rsi-ov-filter-count{color:inherit;font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:10.5px;opacity:.8}
+.rsi-ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+.rsi-ov-memory{display:flex;flex-direction:column;gap:7px;min-width:0;padding:15px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-base)}
+.rsi-ov-memory-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
+.rsi-ov-memory-title{margin:0;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:650;line-height:1.55;overflow-wrap:anywhere}
+.rsi-ov-memory-path{display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--dsw-alias-label-secondary);font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:10.5px;line-height:1.6}
+.rsi-ov-memory-preview{display:-webkit-box;margin:0;overflow:hidden;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.75;overflow-wrap:anywhere;white-space:pre-wrap;-webkit-box-orient:vertical;-webkit-line-clamp:5}
+.rsi-ov-empty{padding:18px;border:1px dashed var(--dsw-alias-border-l2);border-radius:12px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
+.rsi-ov-tasks{display:flex;align-items:center;flex-wrap:wrap;gap:8px 9px;margin-top:16px;padding-top:14px;border-top:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:1.6}
+.rsi-ov-tasks>strong{color:var(--dsw-alias-label-primary);font-size:12px;font-weight:650}
+.rsi-ov-task{display:inline-flex;align-items:center;height:22px;padding:0 9px;border-radius:999px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-size:10.5px;font-weight:600;line-height:1;white-space:nowrap}
+.rsi-ov-task-running{color:var(--dsw-alias-brand-primary)}
+.rsi-ov-task-failed{color:var(--dsw-alias-state-error-primary)}
+.rsi-ov-sampled{margin-left:auto;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
+@media (max-width:760px){.rsi-ov-grid{grid-template-columns:1fr}.rsi-ov-sampled{margin-left:0}}
+@media (max-width:760px){.rsi-page-inner{padding:20px 16px 48px}.rsi-hero{padding:20px}.rsi-start{grid-template-columns:1fr;gap:16px}.rsi-tool-groups{grid-template-columns:1fr}.rsi-group-hint{display:none}}
+@media (prefers-reduced-motion:reduce){.rsi-spin{animation:none}}
+`
+
+    function RsiGlyph({ size = 24 }) {
+      const strokeProps = {
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false', style: { display: 'block' } },
+        h('path', { d: 'M20 12a8 8 0 1 1-2.34-5.66', ...strokeProps }),
+        h('path', { d: 'M20 4v4h-4', ...strokeProps }),
+        h('path', { d: 'M12 8.4l1.1 2.5 2.5 1.1-2.5 1.1L12 15.6l-1.1-2.5L8.4 12l2.5-1.1L12 8.4z', fill: 'currentColor' }),
+      )
+    }
+
+    function EvidenceGlyph({ size = 15 }) {
+      const strokeProps = {
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 1.8,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }
+      return h(
+        'svg',
+        { width: size, height: size, viewBox: '0 0 24 24', 'aria-hidden': 'true', focusable: 'false', style: { display: 'block' } },
+        h('path', { d: 'M12 3.2 19 6v5.3c0 4.3-2.8 8-7 9.5-4.2-1.5-7-5.2-7-9.5V6l7-2.8z', ...strokeProps }),
+        h('path', { d: 'M8.8 12.1l2.2 2.2 4.3-4.5', ...strokeProps }),
+      )
+    }
+
+    function RsiMenuIcon({ size = 18, active }) {
+      return h(
+        'span',
+        {
+          'aria-hidden': 'true',
+          style: {
+            display: 'inline-flex',
+            alignItems: 'center',
+            justifyContent: 'center',
+            width: size,
+            height: size,
+            color: active ? 'var(--dsw-alias-label-primary)' : 'var(--dsw-alias-label-secondary)',
+          },
+        },
+        h(RsiGlyph, { size }),
+      )
+    }
+
+    function RsiSection() {
+      const line = (text, props) => h('div', props ?? null, text)
+      const item = (text) => h('li', { key: text }, text)
+      return h(
+        'div',
+        { style: { padding: '10px 12px', fontSize: '12px', lineHeight: '1.7' } },
+        line('RSI 改进 · Recursive Self-Improvement', { style: { fontWeight: 600, marginBottom: '6px' } }),
+        line('失败证据自动收集到 <cwd>/.rsi/evidence/（工具报错、agent 错误、负向反馈），落盘前脱敏密钥。'),
+        line('每轮结束（turn/end）若新增失败证据 ≥ 3 条，会在 .rsi/inbox/ 生成反思任务卡；未消化卡 ≥ 3 张再生成巡检摘要 digest-<ts>.md。'),
+        line('实验支持重复采样（repeats）与预算（budget）：probes/<变体>/r<k>/ 逐次产出，collect 按均值 + passRate 判定。'),
+        line('审核流程（在对话中对 agent 说或直接调用工具）：'),
+        h(
+          'ul',
+          { style: { margin: '4px 0', paddingLeft: '18px' } },
+          [
+            'rsi-plan — 建实验（variants/repeats/mode/budget/rubric，可选 edits 按 8 组件合成）',
+            'rsi-run — 查看实验/变体/第 k 次产出与补跑指令',
+            'rsi-collect — 逐次评分 + 聚合判定（rubric 哈希校验，任一机器项失败即未通过）',
+            'rsi-compare — 同实验两变体的产出 diff，可回写裁判结论',
+            'rsi-audit — 检查 probe 是否越界写了 .rsi 之外的文件',
+            'rsi-archive — 归档/恢复实验，保留 parent→children 血缘',
+            'rsi-propose — 基于证据起草提案',
+            'rsi-review — 列提案并 approve/reject（.rsi/proposals/index.json）',
+            'rsi-adopt — 仅采纳已 approve 的提案：备份 → 写入 → 冒烟（可选 smoke 命令）→ 记录教训 → 标 applied，失败自动回滚',
+            'rsi-lesson — 追加/查看教训库 harness-lessons.md',
+          ].map(item),
+        ),
+        line('评分表在 rsi-plan 时记录 sha256，rsi-collect 比对后才计分；正则评分项有长度/超时/嵌套量词防护。'),
+        line('English: runs, failure evidence and reflection/digest cards live under <cwd>/.rsi; review and adoption happen in conversation via the rsi-* tools.', { style: { marginTop: '6px', opacity: 0.75 } }),
+      )
+    }
+
+    function RefreshGlyph({ size = 14, spinning = false }) {
+      const strokeProps = {
+        fill: 'none',
+        stroke: 'currentColor',
+        strokeWidth: 2,
+        strokeLinecap: 'round',
+        strokeLinejoin: 'round',
+      }
+      return h(
+        'svg',
+        {
+          width: size,
+          height: size,
+          viewBox: '0 0 24 24',
+          'aria-hidden': 'true',
+          focusable: 'false',
+          className: spinning ? 'rsi-spin' : undefined,
+          style: { display: 'block', flexShrink: 0 },
+        },
+        h('path', { d: 'M20 12a8 8 0 1 1-2.34-5.66', ...strokeProps }),
+        h('path', { d: 'M20 4v4h-4', ...strokeProps }),
+      )
+    }
+
+    function formatLessonTime(value) {
+      if (!value) return ''
+      const date = new Date(value)
+      if (Number.isNaN(date.getTime())) return String(value)
+      const pad = (n) => String(n).padStart(2, '0')
+      return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
+        + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes())
+    }
+
+    function RsiLessons({ state, onRefresh }) {
+      const status = state?.status || 'loading'
+      const groups = Array.isArray(state?.groups) ? state.groups : []
+      const busy = status === 'loading' || status === 'refreshing'
+      let body = null
+
+      if (status === 'loading') {
+        body = h(
+          'div',
+          { className: 'rsi-state rsi-state-loading', role: 'status' },
+          h(RefreshGlyph, { size: 18, spinning: true }),
+          h(
+            'div',
+            null,
+            h('strong', null, '正在读取经验教训'),
+            h('p', null, '扫描已登记项目工作区的 .rsi/memory/harness-lessons.md…'),
+          ),
+        )
+      } else if (status === 'error') {
+        body = h(
+          'div',
+          { className: 'rsi-state rsi-state-error', role: 'alert' },
+          h(
+            'div',
+            null,
+            h('strong', null, '读取教训库失败'),
+            h('p', null, state?.error || '未知错误'),
+            h('p', { className: 'rsi-state-hint' }, '请确认 dsh-rsi 插件处于运行状态后，点右上角「刷新」重试。'),
+          ),
+        )
+      } else if (!groups.length) {
+        body = h(
+          'div',
+          { className: 'rsi-state rsi-state-empty' },
+          h('span', { className: 'rsi-empty-icon' }, h(EvidenceGlyph, { size: 22 })),
+          h(
+            'div',
+            null,
+            h('strong', null, '还没有经验教训'),
+            h('p', null, '在对话里说「用 rsi-lesson 添加一条教训……」，或完成一次 rsi-adopt 采纳；条目会写入当前项目的 .rsi/memory/harness-lessons.md 并显示在这里。'),
+            state?.scannedWorkspaces
+              ? h('p', { className: 'rsi-state-hint' }, '已检查 ' + state.scannedWorkspaces + ' 个项目工作区。')
+              : null,
+          ),
+        )
+      } else {
+        body = h('div', { className: 'rsi-lesson-groups' }, groups.map((group, groupIndex) => {
+          const entries = Array.isArray(group.entries) ? group.entries : []
+          const count = Number.isFinite(Number(group.count)) ? Number(group.count) : entries.length
+          return h(
+            'section',
+            { className: 'rsi-lesson-group', key: String(group.workspaceId || group.path || groupIndex) },
+            h(
+              'div',
+              { className: 'rsi-workspace-head' },
+              h(
+                'div',
+                { className: 'rsi-workspace-title' },
+                h('span', { className: 'rsi-workspace-indicator', 'aria-hidden': 'true' }),
+                h('h3', { title: group.title || undefined }, group.title || '未命名工作区'),
+                h('span', { className: 'rsi-workspace-count' }, count + ' 条'),
+              ),
+              h(
+                'div',
+                { className: 'rsi-workspace-meta' },
+                h('code', { title: group.path || '' }, group.path || ''),
+                group.updatedAt
+                  ? h('time', { className: 'rsi-workspace-time', dateTime: group.updatedAt }, '更新于 ' + formatLessonTime(group.updatedAt))
+                  : null,
+              ),
+            ),
+            group.error
+              ? h('div', { className: 'rsi-group-error' }, group.error)
+              : entries.length
+                ? h('div', { className: 'rsi-lesson-list' }, entries.map((entry, entryIndex) => h(
+                  'article',
+                  { className: 'rsi-lesson', key: String(entry.ts || '') + '-' + entryIndex },
+                  h(
+                    'div',
+                    { className: 'rsi-lesson-head' },
+                    h('span', { className: 'rsi-tag' }, entry.tag || 'manual'),
+                    h('time', { className: 'rsi-lesson-time', dateTime: entry.ts || undefined }, formatLessonTime(entry.ts) || '时间未知'),
+                  ),
+                  h('p', { className: 'rsi-lesson-text' }, entry.text || '（空条目）'),
+                )))
+                : h('div', { className: 'rsi-group-error' }, '教训库存在，但还没有可显示的条目。'),
+            group.truncated
+              ? h('p', { className: 'rsi-truncated' }, '仅显示最近 ' + entries.length + ' 条，共 ' + count + ' 条。')
+              : null,
+          )
+        }))
+      }
+
+      return h(
+        'section',
+        { className: 'rsi-section rsi-lesson-section', 'aria-labelledby': 'rsi-lessons-title' },
+        h(
+          'div',
+          { className: 'rsi-section-head rsi-lessons-head' },
+          h(
+            'div',
+            { className: 'rsi-lessons-title-wrap' },
+            h('h2', { id: 'rsi-lessons-title', className: 'rsi-section-title' }, '经验教训'),
+            status === 'ready' || status === 'refreshing'
+              ? h('span', { className: 'rsi-count-badge' }, (state?.totalEntries || 0) + ' 条 · ' + groups.length + ' 个项目')
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'rsi-lessons-tools' },
+            h('span', { className: 'rsi-section-note' }, '自动读取已登记工作区的 .rsi/memory/harness-lessons.md'),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'rsi-refresh',
+                onClick: onRefresh,
+                disabled: busy,
+                title: busy ? '正在读取教训库' : '刷新教训库',
+                'aria-label': '刷新经验教训',
+              },
+              h(RefreshGlyph, { size: 14, spinning: busy }),
+              h('span', null, busy ? '读取中…' : '刷新'),
+            ),
+          ),
+        ),
+        body,
+      )
+    }
+
+    function RsiOpenViking() {
+      const [state, setState] = React.useState(() => ({
+        status: 'loading',
+        data: null,
+        error: '',
+        filter: 'all',
+      }))
+
+      const loadOpenViking = React.useCallback(async (manual) => {
+        setState((prev) => ({
+          ...prev,
+          status: prev.status === 'ready' && manual ? 'refreshing' : 'loading',
+          error: '',
+        }))
+        try {
+          const response = await fetch('/rsi/api/openviking', {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { accept: 'application/json', 'x-rsi-client': '1' },
+          })
+          let payload = null
+          try {
+            payload = await response.json()
+          } catch {
+            payload = null
+          }
+          if (!response.ok || !payload || payload.ok !== true) {
+            throw new Error((payload && payload.error) || ('HTTP ' + response.status))
+          }
+          const data = payload.data && typeof payload.data === 'object' ? payload.data : null
+          if (!data || !data.service || !data.memory) throw new Error('OpenViking 返回数据格式不完整')
+          setState((prev) => ({ ...prev, status: 'ready', data, error: '' }))
+        } catch (error) {
+          setState((prev) => ({
+            ...prev,
+            status: 'error',
+            error: error && error.message ? error.message : String(error),
+          }))
+        }
+      }, [])
+
+      React.useEffect(() => {
+        loadOpenViking(false)
+      }, [loadOpenViking])
+
+      const status = state?.status || 'loading'
+      const busy = status === 'loading' || status === 'refreshing'
+      const data = state?.data && typeof state.data === 'object' ? state.data : {}
+      const memory = data.memory && typeof data.memory === 'object' ? data.memory : {}
+      let body = null
+
+      if (status === 'loading') {
+        body = h(
+          'div',
+          { className: 'rsi-state rsi-state-loading', role: 'status' },
+          h(RefreshGlyph, { size: 18, spinning: true }),
+          h(
+            'div',
+            null,
+            h('strong', null, '正在读取 OpenViking 记忆'),
+            h('p', null, '连接本机 OpenViking，读取服务状态、个人记忆条目与后台任务…'),
+          ),
+        )
+      } else if (status === 'error') {
+        body = h(
+          'div',
+          { className: 'rsi-state rsi-state-error', role: 'alert' },
+          h(
+            'div',
+            null,
+            h('strong', null, '读取 OpenViking 数据失败'),
+            h('p', null, state?.error || '未知错误'),
+            h('p', { className: 'rsi-state-hint' }, '请确认本机 OpenViking 服务正在运行，并检查 ~/.openviking/ovcli.conf 的地址与访问凭证；此面板只读，不会修改记忆。'),
+          ),
+        )
+      } else {
+        const service = data.service && typeof data.service === 'object' ? data.service : {}
+        const tasks = data.tasks && typeof data.tasks === 'object' ? data.tasks : { available: false }
+        const categories = Array.isArray(memory.categories) ? memory.categories : []
+        const entries = Array.isArray(memory.entries) ? memory.entries : []
+        const checks = Array.isArray(service.checks) ? service.checks : []
+        const activeFilter = state?.filter && state.filter !== 'all' && categories.some((item) => item.id === state.filter)
+          ? state.filter
+          : 'all'
+        const visibleEntries = activeFilter === 'all' ? entries : entries.filter((entry) => entry.category === activeFilter)
+        const total = Number.isFinite(Number(memory.total)) ? Number(memory.total) : entries.length
+        const live = service.healthy === true && service.ready === true
+        const identity = [service.accountId, service.userId].filter(Boolean).join(' / ')
+        const taskItems = Object.entries(tasks.counts && typeof tasks.counts === 'object' ? tasks.counts : {})
+          .filter(([, count]) => Number(count) > 0)
+        const filterButton = (id, label, count) => h(
+          'button',
+          {
+            key: id,
+            type: 'button',
+            className: 'rsi-ov-filter' + (activeFilter === id ? ' rsi-ov-filter-active' : ''),
+            'aria-pressed': activeFilter === id,
+            onClick: () => setState((prev) => ({ ...prev, filter: id })),
+          },
+          label,
+          h('span', { className: 'rsi-ov-filter-count' }, String(count)),
+        )
+        const statusRow = h(
+          'div',
+          { className: 'rsi-ov-status' },
+          h(
+            'div',
+            { className: 'rsi-ov-status-main' },
+            h('span', { className: 'rsi-pill ' + (live ? 'rsi-pill-live' : '') }, h('i', { className: 'rsi-live-dot', 'aria-hidden': 'true' }), live ? '服务就绪' : '服务未就绪'),
+            service.version ? h('span', { className: 'rsi-pill' }, service.version) : null,
+            identity ? h('span', { className: 'rsi-ov-check' }, identity) : null,
+            data.endpoint ? h('code', { className: 'rsi-ov-endpoint', title: data.endpoint }, data.endpoint) : null,
+          ),
+          checks.length
+            ? h(
+              'div',
+              { className: 'rsi-ov-checks', 'aria-label': 'OpenViking 就绪检查' },
+              checks.map((check) => h(
+                'span',
+                { key: check.id, className: 'rsi-ov-check' + (check.status === 'ok' ? '' : ' rsi-ov-check-bad') },
+                h('i', { className: 'rsi-live-dot', 'aria-hidden': 'true' }),
+                (OV_CHECK_LABELS[check.id] || check.id) + ' ' + (check.status === 'ok' ? '正常' : check.status),
+              )),
+            )
+            : null,
+        )
+        const cards = visibleEntries.length
+          ? h(
+            'div',
+            { className: 'rsi-ov-grid' },
+            visibleEntries.map((entry, index) => h(
+              'article',
+              { className: 'rsi-ov-memory', key: String(entry.uri || entry.path || index) },
+              h(
+                'div',
+                { className: 'rsi-ov-memory-head' },
+                h('span', { className: 'rsi-tag', title: entry.category || '' }, OV_CATEGORY_LABELS[entry.category] || entry.category || '其他'),
+                h('time', { className: 'rsi-lesson-time', dateTime: entry.updatedAt || undefined }, formatLessonTime(entry.updatedAt) || '时间未知'),
+              ),
+              h('h3', { className: 'rsi-ov-memory-title', title: entry.title || undefined }, entry.title || '未命名记忆'),
+              entry.path ? h('code', { className: 'rsi-ov-memory-path', title: entry.path }, entry.path) : null,
+              h('p', { className: 'rsi-ov-memory-preview' }, entry.preview || '（该条目没有摘要）'),
+            )),
+          )
+          : h('div', { className: 'rsi-ov-empty' }, entries.length ? '这个分类下暂时没有记忆。' : 'OpenViking 里还没有个人记忆。')
+        const taskRow = h(
+          'div',
+          { className: 'rsi-ov-tasks' },
+          h('strong', null, '后台抽取任务'),
+          tasks.available === false
+            ? h('span', null, '任务状态暂不可用' + (tasks.error ? '：' + tasks.error : ''))
+            : taskItems.length
+              ? taskItems.map(([name, count]) => h(
+                'span',
+                { key: name, className: 'rsi-ov-task' + (name === 'running' || name === 'failed' ? ' rsi-ov-task-' + name : '') },
+                (OV_TASK_LABELS[name] || name) + ' ' + count,
+              ))
+              : h('span', null, '暂无记录'),
+          tasks.available !== false && tasks.total ? h('span', { className: 'rsi-ov-sampled' }, '最近 ' + tasks.total + ' 条任务 · 采样于 ' + (formatLessonTime(data.generatedAt) || '刚刚')) : null,
+        )
+        body = h(
+          'div',
+          { className: 'rsi-ov-card' },
+          statusRow,
+          h(
+            'div',
+            { className: 'rsi-ov-body' },
+            h(
+              'div',
+              { className: 'rsi-ov-filters', role: 'group', 'aria-label': '按记忆分类筛选' },
+              filterButton('all', '全部', total),
+              categories.map((category) => filterButton(category.id, OV_CATEGORY_LABELS[category.id] || category.id, category.count)),
+            ),
+            cards,
+            memory.truncated ? h('p', { className: 'rsi-truncated' }, '仅显示最近 ' + entries.length + ' 条，共 ' + total + ' 条。') : null,
+            taskRow,
+          ),
+        )
+      }
+
+      return h(
+        'section',
+        { className: 'rsi-section rsi-ov-section', 'aria-labelledby': 'rsi-ov-title' },
+        h(
+          'div',
+          { className: 'rsi-section-head rsi-lessons-head' },
+          h(
+            'div',
+            { className: 'rsi-lessons-title-wrap' },
+            h('h2', { id: 'rsi-ov-title', className: 'rsi-section-title' }, 'OpenViking 记忆'),
+            status === 'ready' || status === 'refreshing'
+              ? h('span', { className: 'rsi-count-badge' }, (Number(memory.total) || 0) + ' 条 · ' + (Array.isArray(memory.categories) ? memory.categories.length : 0) + ' 个分类')
+              : null,
+          ),
+          h(
+            'div',
+            { className: 'rsi-lessons-tools' },
+            h('span', { className: 'rsi-section-note' }, '本机只读采样 · 不修改记忆'),
+            h(
+              'button',
+              {
+                type: 'button',
+                className: 'rsi-refresh',
+                onClick: () => { if (!busy) loadOpenViking(true) },
+                disabled: busy,
+                title: busy ? '正在读取 OpenViking 数据' : '刷新 OpenViking 数据',
+                'aria-label': '刷新 OpenViking 数据',
+              },
+              h(RefreshGlyph, { size: 14, spinning: busy }),
+              h('span', null, busy ? '读取中…' : '刷新'),
+            ),
+          ),
+        ),
+        body,
+      )
+    }
+
+    function RsiMain() {
+      const [lessons, setLessons] = React.useState(() => ({
+        status: 'loading',
+        groups: [],
+        totalEntries: 0,
+        scannedWorkspaces: 0,
+        generatedAt: '',
+        error: '',
+      }))
+
+      const loadLessons = React.useCallback(async (manual) => {
+        setLessons((prev) => ({
+          ...prev,
+          status: prev.status === 'ready' && manual ? 'refreshing' : 'loading',
+          error: '',
+        }))
+        try {
+          const response = await fetch('/rsi/api/lessons', {
+            method: 'GET',
+            credentials: 'same-origin',
+            cache: 'no-store',
+            headers: { accept: 'application/json', 'x-rsi-client': '1' },
+          })
+          let payload = null
+          try {
+            payload = await response.json()
+          } catch {
+            payload = null
+          }
+          if (!response.ok || !payload || payload.ok !== true) {
+            throw new Error((payload && payload.error) || ('HTTP ' + response.status))
+          }
+          const data = payload.data && typeof payload.data === 'object' ? payload.data : {}
+          const groups = Array.isArray(data.workspaces) ? data.workspaces : []
+          setLessons({
+            status: 'ready',
+            groups,
+            totalEntries: Number.isFinite(Number(data.totalEntries))
+              ? Number(data.totalEntries)
+              : groups.reduce((sum, group) => sum + (Number(group.count) || 0), 0),
+            scannedWorkspaces: Number(data.scannedWorkspaces) || 0,
+            generatedAt: typeof data.generatedAt === 'string' ? data.generatedAt : '',
+            error: '',
+          })
+        } catch (error) {
+          setLessons((prev) => ({
+            ...prev,
+            status: 'error',
+            error: error && error.message ? error.message : String(error),
+          }))
+        }
+      }, [])
+
+      React.useEffect(() => {
+        loadLessons(false)
+      }, [loadLessons])
+
+      const lessonsBusy = lessons.status === 'loading' || lessons.status === 'refreshing'
+      const onRefreshLessons = () => {
+        if (!lessonsBusy) loadLessons(true)
+      }
+      const lessonsSection = RsiLessons({ state: lessons, onRefresh: onRefreshLessons })
+
+      const stepCards = STEPS.map((step) => h(
+        'article',
+        { className: 'rsi-step', key: step.num },
+        h('div', { className: 'rsi-step-num' }, step.num),
+        h('h3', null, step.title),
+        h('p', null, step.body),
+      ))
+
+      const toolGroups = TOOL_GROUPS.map((group) => h(
+        'section',
+        { className: 'rsi-tool-group', key: group.id },
+        h(
+          'div',
+          { className: 'rsi-group-head' },
+          h('span', { className: 'rsi-group-icon' }, group.glyph === 'loop' ? h(RsiGlyph, { size: 16 }) : h(EvidenceGlyph, { size: 16 })),
+          h('h3', null, group.title),
+          h('span', { className: 'rsi-group-hint' }, group.hint),
+        ),
+        h('div', { className: 'rsi-tools' }, group.tools.map((tool) => h(
+          'div',
+          { className: 'rsi-tool', key: tool.name },
+          h('code', null, tool.name),
+          h('p', null, tool.desc),
+        ))),
+      ))
+
+      const prompts = PROMPTS.map((prompt) => h(
+        'div',
+        { className: 'rsi-prompt', key: prompt.label },
+        h('span', { className: 'rsi-prompt-label' }, prompt.label),
+        h('span', { className: 'rsi-prompt-text' }, '“' + prompt.text + '”'),
+      ))
+
+      return h(
+        React.Fragment,
+        null,
+        h('style', { key: 'rsi-main-style' }, RSI_CSS),
+        h(
+          'div',
+          { className: 'rsi-page' },
+          h(
+            'div',
+            { className: 'rsi-page-inner' },
+            h(
+              'header',
+              { className: 'rsi-hero' },
+              h(
+                'div',
+                { className: 'rsi-hero-main' },
+                h('span', { className: 'rsi-mark' }, h(RsiGlyph, { size: 28 })),
+                h(
+                  'div',
+                  { style: { minWidth: 0 } },
+                  h('div', { className: 'rsi-eyebrow' }, 'RECURSIVE SELF-IMPROVEMENT'),
+                  h('h1', null, 'RSI 改进'),
+                  h('p', null, '把失败证据变成可验证的 harness 改动：用实验比较变体，用机器评分与隔离审计守住结论，再经审核、备份、冒烟与回滚完成采纳。'),
+                ),
+              ),
+              h(
+                'div',
+                { className: 'rsi-badges' },
+                h('span', { className: 'rsi-pill rsi-pill-live' }, h('i', { className: 'rsi-live-dot', 'aria-hidden': 'true' }), '运行中'),
+                (lessons.status === 'ready' || lessons.status === 'refreshing') && lessons.totalEntries > 0
+                  ? h('span', { className: 'rsi-pill rsi-pill-count' }, lessons.totalEntries + ' 条教训')
+                  : null,
+                h('span', { className: 'rsi-pill' }, 'dsh-rsi ' + RSI_VERSION),
+              ),
+            ),
+            lessonsSection,
+            h(RsiOpenViking, { key: 'rsi-openviking' }),
+            h(
+              'section',
+              { className: 'rsi-section' },
+              h(
+                'div',
+                { className: 'rsi-section-head' },
+                h('h2', { className: 'rsi-section-title' }, '自改进闭环'),
+                h('span', { className: 'rsi-section-note' }, '证据驱动 · 可重复 · 可审计 · 可回滚'),
+              ),
+              h('div', { className: 'rsi-steps' }, stepCards),
+            ),
+            h(
+              'section',
+              { className: 'rsi-section' },
+              h(
+                'div',
+                { className: 'rsi-section-head' },
+                h('h2', { className: 'rsi-section-title' }, '工具速查'),
+                h('span', { className: 'rsi-section-note' }, '12 个全局 rsi-* 工具，由对话中的 Agent 调用'),
+              ),
+              h('div', { className: 'rsi-tool-groups' }, toolGroups),
+            ),
+            h(
+              'section',
+              { className: 'rsi-start' },
+              h(
+                'div',
+                null,
+                h('div', { className: 'rsi-eyebrow' }, 'QUICK START'),
+                h('h3', null, '在对话里直接开始'),
+                h('p', null, '经验教训这里实时读取各项目工作区的教训库；实验、证据与采纳由对话中的 rsi-* 工具执行，其余实时数据以 Agent 返回结果和当前工作区的 .rsi/ 文件为准。'),
+              ),
+              h('div', { className: 'rsi-prompts' }, prompts),
+            ),
+            h(
+              'footer',
+              { className: 'rsi-foot' },
+              h('span', null, '运行数据 ', h('code', null, '<workspace>/.rsi/')),
+              h('span', { className: 'rsi-foot-sep' }, '·'),
+              h('span', null, '采纳门禁：approved + 冒烟校验'),
+              h('span', { className: 'rsi-foot-sep' }, '·'),
+              h('span', null, '失败自动回滚并保留备份'),
+            ),
+          ),
+        ),
+      )
+    }
+
+    // 远端 main（v1.5.0）的「RSI 总览」客户端：原样保存在独立函数作用域，
+    // 与本分支的「RSI 改进」主页面、经验教训和 OpenViking 面板共存。
+    function createRsiOverviewClient(require) {
+var React = require('react');
       var h = React.createElement;
       var useState = React.useState;
       var useEffect = React.useEffect;
@@ -329,7 +1157,7 @@
             return;
           }
           if (typeof value !== 'object') return;
-          if (value.nodeType || value.$$typeof) return;
+          if (value.nodeType || value.$typeof) return;
           if (visited) {
             if (visited.has(value)) return;
             visited.add(value);
@@ -1715,6 +2543,25 @@
           });
         },
       };
-    },
-  });
-})();
+    }
+    const rsiOverviewPlugin = createRsiOverviewClient(require)
+
+    return {
+      inject: ['slots'],
+      components: { RsiOpenViking },
+      apply(ctx) {
+        // 注册顺序：先 main，再 sidebar，保证点击菜单时目标主页面已经存在。
+        ctx.slots.inject('main', () =>
+          ctx.slots.register({ name: 'main', key: 'rsi' }, RsiMain)
+        )
+        ctx.slots.inject('sidebar.panellist', () =>
+          ctx.slots.register({ name: 'sidebar.panellist', id: 'rsi', order: 2, label: 'RSI 改进' }, RsiMenuIcon)
+        )
+        ctx.slots.inject('conversation.session.panel.section', () =>
+          ctx.slots.register({ name: 'conversation.session.panel.section', id: 'rsi-review', order: 50, label: 'RSI 改进' }, RsiSection)
+        )
+        rsiOverviewPlugin.apply(ctx)
+      },
+    }
+  },
+})

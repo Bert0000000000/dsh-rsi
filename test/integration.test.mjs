@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { apply } from '../index.js'
+import { apply, createRsiApiResource } from '../index.js'
 
 function workspace() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'rsi-it-'))
@@ -17,6 +17,10 @@ function makeCtx(overrides = {}) {
     on(name, fn) { handlers.set(name, fn) },
     sessions: { get() { return null } },
     workingDirectory: { get() { return null } },
+    inject(names, callback) {
+      if (!names.every((name) => typeof ctx.get === 'function' && ctx.get(name))) return
+      return callback(ctx)
+    },
     ...overrides,
   }
   apply(ctx)
@@ -250,7 +254,7 @@ test('证据钩子会脱敏密钥', async () => {
   const onToolResult = handlers.get('tools/result')
   assert.ok(onToolResult, '缺少 tools/result 钩子')
   onToolResult(
-    { agent: { session: { id: 's1' } }, name: 'run_code', arguments: { command: 'curl -H "Authorization: Bearer abcdefghijklmnop"' } },
+    { agent: { id: 's1' }, name: 'run_code', arguments: { command: 'curl -H "Authorization: Bearer abcdefghijklmnop"' } },
     { isError: true, error: { message: '失败：sk-abcdefghijklmnopqrst' } },
   )
   const dir = path.join(cwd, '.rsi', 'evidence')
@@ -259,4 +263,216 @@ test('证据钩子会脱敏密钥', async () => {
   assert.ok(text.includes('[REDACTED:'), text)
   assert.ok(!text.includes('sk-abcdefghijklmnopqrst'))
   assert.ok(!text.includes('abcdefghijklmnop'))
+})
+
+test('feedback 差评经 session/event 进入证据库，过赞与删除不记录', async () => {
+  const cwd = workspace()
+  const { handlers } = makeCtx({
+    sessions: { get: () => ({ id: 's-fb' }) },
+    workingDirectory: { get: () => cwd },
+  })
+  assert.equal(handlers.has('feedback/committed'), false, '0.3.x 已移除 feedback/committed 事件')
+  const onSessionEvent = handlers.get('session/event')
+  assert.ok(onSessionEvent, '缺少 session/event 钩子')
+  const session = { id: 's-fb' }
+  onSessionEvent(session, {
+    type: 'feedback/message-put',
+    data: { sessionId: 's-fb', item: { messageId: 'm1', rating: 'positive', note: '不错' } },
+  })
+  onSessionEvent(session, {
+    type: 'feedback/message-put',
+    data: {
+      sessionId: 's-fb',
+      item: { messageId: 'm2', rating: 'negative', category: 'wrong', note: '错误：sk-abcdefghijklmnopqrst', version: 'v', createdAt: 1, updatedAt: 1 },
+    },
+  })
+  onSessionEvent(session, {
+    type: 'feedback/message-delete',
+    data: { sessionId: 's-fb', messageId: 'm2' },
+  })
+  const dir = path.join(cwd, '.rsi', 'evidence')
+  assert.deepEqual(fs.readdirSync(dir), ['s-fb.jsonl'])
+  const records = fs.readFileSync(path.join(dir, 's-fb.jsonl'), 'utf8').trim().split(/\r?\n/).map((line) => JSON.parse(line))
+  assert.equal(records.length, 1)
+  assert.equal(records[0].source, 'feedback')
+  assert.equal(records[0].rating, 'negative')
+  assert.equal(records[0].messageId, 'm2')
+  assert.equal(records[0].category, 'wrong')
+  assert.ok(records[0].note.includes('[REDACTED:'), records[0].note)
+  assert.ok(!records[0].note.includes('sk-abcdefghijklmnopqrst'))
+})
+
+test('只读教训 API 仅返回已登记工作区的教训并校验同源来源', async () => {
+  const withLessons = workspace()
+  const emptyWorkspace = workspace()
+  const memory = path.join(withLessons, '.rsi', 'memory')
+  fs.mkdirSync(memory, { recursive: true })
+  fs.writeFileSync(
+    path.join(memory, 'harness-lessons.md'),
+    [
+      '# Harness 教训库',
+      '',
+      '## 2026-12-15T13:10:40.028Z · compat',
+      '',
+      '第一条经验教训',
+      '',
+      '## 2026-12-15T13:14:52.698Z · startup',
+      '',
+      '第二条经验教训',
+      '',
+    ].join('\n'),
+    'utf8',
+  )
+
+  const registered = []
+  makeCtx({
+    get(name) {
+      if (name === 'webServer') {
+        return {
+          register(candidate) {
+            registered.push(candidate)
+            return () => {}
+          },
+        }
+      }
+      if (name === 'workspaceRegistry') {
+        return {
+          list: () => [
+            { id: 'w-rsi', title: 'DSH-RSI', path: withLessons },
+            { id: 'w-empty', title: '空项目', path: emptyWorkspace },
+          ],
+        }
+      }
+      return undefined
+    },
+    effect(fn) { return fn() },
+  })
+  assert.equal(registered.length, 2, 'apply 应注册「RSI 改进」与「RSI 总览」两项只读前缀接口')
+  const route = registered.find((candidate) => candidate.path === '/rsi/api')
+  assert.ok(route, '应注册教训与 OpenViking 共用的只读接口')
+  assert.equal(route.kind, 'prefix')
+  assert.equal(route.path, '/rsi/api')
+  assert.equal(route.auth, 'required')
+  assert.equal(typeof route.resource, 'function')
+
+  const call = (url, headers = {}, method = 'GET') => route.resource(
+    new Request('http://placeholder' + url, { method, headers }),
+  )
+  const clientHeaders = { 'x-rsi-client': '1', 'sec-fetch-site': 'same-origin' }
+
+  let response = await call('/rsi/api/lessons')
+  assert.equal(response.status, 403, '缺少客户端标记必须拒绝')
+  assert.equal((await response.json()).ok, false)
+
+  response = await call('/rsi/api/lessons', { 'x-rsi-client': '1', 'sec-fetch-site': 'cross-site' })
+  assert.equal(response.status, 403, '跨站请求必须拒绝')
+
+  response = await call('/rsi/api/lessons', { ...clientHeaders, 'origin': 'http://evil.example' })
+  assert.equal(response.status, 403, 'Origin 与 Host 不一致必须拒绝')
+
+  response = await call('/rsi/api/lessons', { ...clientHeaders, 'origin': 'http://127.0.0.1:49862', 'host': '127.0.0.1:49862' })
+  assert.equal(response.status, 200, '同源页面请求应成功')
+  let payload = await response.json()
+  assert.equal(payload.ok, true)
+  assert.equal(payload.data.scannedWorkspaces, 2)
+  assert.equal(payload.data.workspaceCount, 1, '没有教训库的工作区不应出现在结果中')
+  assert.equal(payload.data.totalEntries, 2)
+  assert.equal(payload.data.workspaces[0].workspaceId, 'w-rsi')
+  assert.equal(payload.data.workspaces[0].title, 'DSH-RSI')
+  assert.equal(payload.data.workspaces[0].path, path.resolve(withLessons))
+  assert.equal(payload.data.workspaces[0].count, 2)
+  assert.deepEqual(payload.data.workspaces[0].entries.map((entry) => entry.tag), ['compat', 'startup'])
+  assert.deepEqual(payload.data.workspaces[0].entries.map((entry) => entry.text), ['第一条经验教训', '第二条经验教训'])
+  assert.equal(JSON.stringify(payload).includes(emptyWorkspace), false, '不得返回无教训工作区')
+
+  response = await call('/rsi/api/lessons?workspaceId=w-empty', clientHeaders)
+  payload = await response.json()
+  assert.equal(response.status, 200)
+  assert.equal(payload.data.workspaceCount, 0)
+  assert.equal(payload.data.totalEntries, 0)
+
+  response = await call('/rsi/api/unknown', clientHeaders)
+  assert.equal(response.status, 404)
+  response = await call('/rsi/api/lessons', clientHeaders, 'POST')
+  assert.equal(response.status, 405)
+})
+
+test('webServer 晚于 RSI 插件就绪时仍会注册教训 API，纯 CLI 则只注册工具', () => {
+  const cwd = workspace()
+  const waiting = []
+  const routes = []
+  const registered = []
+  const { tools } = makeCtx({
+    workingDirectory: { get: () => cwd },
+    get(name) {
+      if (name === 'webServer') return undefined
+      return undefined
+    },
+    inject(names, callback) {
+      waiting.push({ names, callback })
+    },
+  })
+  assert.equal(tools.size, 12, 'webServer 缺失时工具仍应正常注册')
+  assert.equal(waiting.length, 2, '「RSI 改进」与远端「RSI 总览」各订阅一次 webServer')
+  for (const item of waiting) assert.deepEqual(item.names, ['webServer'])
+  assert.equal(routes.length, 0)
+
+  // 模拟 DSH 启动完成：webServer 此时才提供，Cordis 会运行子插件回调。
+  const webServer = {
+    register(candidate) {
+      registered.push(candidate)
+      routes.push(candidate)
+      return () => {
+        const index = routes.indexOf(candidate)
+        if (index >= 0) routes.splice(index, 1)
+      }
+    },
+  }
+  const childScope = {
+    webServer,
+    get(name) { return name === 'webServer' ? webServer : undefined },
+    effect(fn) { return fn() },
+  }
+  for (const item of waiting) item.callback(childScope)
+  assert.equal(registered.length, 2, 'webServer 就绪后两个前缀路由都应注册')
+  for (const route of registered) {
+    assert.equal(route.kind, 'prefix')
+    assert.equal(route.auth, 'required')
+  }
+  assert.deepEqual(registered.map((route) => route.path).sort(), ['/rsi-overview/api', '/rsi/api'])
+  const lessonsRoute = registered.find((route) => route.path === '/rsi/api')
+  assert.equal(typeof lessonsRoute.resource, 'function')
+  assert.equal(typeof registered.find((route) => route.path === '/rsi-overview/api').handler, 'function')
+})
+
+test('只读 OpenViking API 使用同源客户端校验并返回快照，失败时返回可解释错误', async () => {
+  const snapshot = {
+    generatedAt: '2026-12-16T17:20:00.000Z',
+    endpoint: 'http://127.0.0.1:1933',
+    service: { healthy: true, ready: true, version: 'v0.5.9', userId: 'demo-user', checks: [{ id: 'vectordb', status: 'ok' }] },
+    memory: { total: 1, categories: [{ id: 'cases', count: 1 }], entries: [{ path: 'cases/demo.md', title: 'demo', category: 'cases', preview: '演示摘要' }], truncated: false },
+    tasks: { available: true, total: 1, counts: { running: 1 } },
+  }
+  const route = createRsiApiResource({}, { loadOpenViking: async () => snapshot })
+  const clientHeaders = { 'x-rsi-client': '1', 'sec-fetch-site': 'same-origin' }
+  const call = (url, headers = {}, method = 'GET') => route(new Request('http://placeholder' + url, { method, headers }))
+
+  let response = await call('/rsi/api/openviking')
+  assert.equal(response.status, 403, '缺少客户端标记必须拒绝')
+  response = await call('/rsi/api/openviking', { ...clientHeaders, 'origin': 'http://evil.example' })
+  assert.equal(response.status, 403, '跨站 Origin 必须拒绝')
+  response = await call('/rsi/api/openviking', clientHeaders, 'POST')
+  assert.equal(response.status, 405)
+  response = await call('/rsi/api/openviking', { ...clientHeaders, 'origin': 'http://127.0.0.1:49187', 'host': '127.0.0.1:49187' })
+  assert.equal(response.status, 200)
+  assert.equal(response.headers.get('cache-control'), 'no-store')
+  assert.equal(response.headers.get('x-content-type-options'), 'nosniff')
+  assert.deepEqual(await response.json(), { ok: true, data: snapshot })
+
+  const failing = createRsiApiResource({}, { loadOpenViking: async () => { throw new Error('无法连接 OpenViking：connect ECONNREFUSED') } })
+  response = await failing(new Request('http://placeholder/rsi/api/openviking', { headers: clientHeaders }))
+  assert.equal(response.status, 503)
+  const payload = await response.json()
+  assert.equal(payload.ok, false)
+  assert.match(payload.error, /^读取 OpenViking 数据失败：无法连接 OpenViking/)
 })

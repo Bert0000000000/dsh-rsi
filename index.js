@@ -11,6 +11,7 @@ import { runRoot, listRuns, readRunIndex, writeRunIndex, upsertRun, runRecord, c
 import { scanWrites } from './lib/audit.js'
 import { syncGlobalLedger } from './lib/overview.js'
 import { registerOverview } from './lib/overview-server.js'
+import { fetchOpenVikingSnapshot } from './lib/openviking.js'
 
 const name = 'rsi-toolkit'
 const inject = ['tools', 'sessions', 'workingDirectory']
@@ -1786,6 +1787,170 @@ function maybeDigest(cwd) {
   }
 }
 
+// ---- RSI 主页面只读接口：按已登记工作区读取真实教训库 ----
+
+const RSI_API_PREFIX = '/rsi/api'
+const RSI_LESSONS_PATH = RSI_API_PREFIX + '/lessons'
+const RSI_OPENVIKING_PATH = RSI_API_PREFIX + '/openviking'
+const RSI_LESSON_LIMIT = 200
+const RSI_LESSON_MAX_BYTES = 2 * 1024 * 1024
+
+function rsiApiJson(status, payload) {
+  return new Response(JSON.stringify(payload), {
+    status,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      'cache-control': 'no-store',
+      'x-content-type-options': 'nosniff',
+    },
+  })
+}
+
+/** 只允许带自定义请求头的同源页面读取；required 路由同时要求已认证的 Peer。 */
+function isRsiClientRequest(request) {
+  if (!request || !request.headers || request.headers.get('x-rsi-client') !== '1') return false
+  const site = request.headers.get('sec-fetch-site')
+  if (site && site !== 'same-origin' && site !== 'none') return false
+  const origin = request.headers.get('origin')
+  if (origin) {
+    const host = request.headers.get('host')
+    if (!host) return false
+    try {
+      if (new URL(origin).host.toLowerCase() !== host.toLowerCase()) return false
+    } catch {
+      return false
+    }
+  }
+  return true
+}
+
+function workspaceLessonSnapshot(workspace) {
+  const cwd = path.resolve(String(workspace?.path ?? ''))
+  const file = lessonsFilePath(cwd)
+  if (!pathExists(file)) return null
+  const base = {
+    workspaceId: String(workspace?.id ?? ''),
+    title: String(workspace?.title || path.basename(cwd) || cwd),
+    path: cwd,
+    lessonPath: file,
+  }
+  const realCwd = realPathOf(cwd)
+  const realFile = realPathOf(file)
+  if (realFile !== realCwd && !realFile.startsWith(realCwd + path.sep)) {
+    return { ...base, updatedAt: '', count: 0, entries: [], truncated: false, error: '教训库经符号链接指向工作区外，已拒绝读取。' }
+  }
+  let stat
+  try {
+    stat = fs.statSync(realFile)
+  } catch {
+    return null
+  }
+  if (!stat.isFile()) return null
+  const updatedAt = new Date(stat.mtimeMs).toISOString()
+  if (stat.size > RSI_LESSON_MAX_BYTES) {
+    return { ...base, updatedAt, count: 0, entries: [], truncated: false, error: '教训库超过 2 MB，已跳过读取。' }
+  }
+  try {
+    const blocks = lessonBlocks(fs.readFileSync(realFile, 'utf8'))
+    const truncated = blocks.length > RSI_LESSON_LIMIT
+    const selected = truncated ? blocks.slice(-RSI_LESSON_LIMIT) : blocks
+    return {
+      ...base,
+      updatedAt,
+      count: blocks.length,
+      entries: selected.map(({ title, ts, tag, text }) => ({ title, ts, tag, text })),
+      truncated,
+    }
+  } catch (error) {
+    return {
+      ...base,
+      updatedAt,
+      count: 0,
+      entries: [],
+      truncated: false,
+      error: '无法读取教训库：' + (error instanceof Error ? error.message : String(error)),
+    }
+  }
+}
+
+/** 只枚举 workspaceRegistry 中登记的工作区，不接受任意文件路径。 */
+function listWorkspaceLessonGroups(ctx) {
+  const registry = typeof ctx?.get === 'function' ? ctx.get('workspaceRegistry') : undefined
+  let workspaces = []
+  if (registry && typeof registry.list === 'function') {
+    try {
+      const listed = registry.list()
+      if (Array.isArray(listed)) workspaces = listed
+    } catch {
+      workspaces = []
+    }
+  } else if (ctx?.workingDirectory && typeof ctx.workingDirectory.defaultDirectory === 'string') {
+    const dir = ctx.workingDirectory.defaultDirectory
+    workspaces = [{ id: 'default', title: path.basename(dir), path: dir }]
+  }
+  const seen = new Set()
+  const groups = []
+  let scannedWorkspaces = 0
+  for (const workspace of workspaces) {
+    const rawPath = String(workspace?.path ?? '').trim()
+    if (!rawPath) continue
+    const cwd = path.resolve(rawPath)
+    const key = process.platform === 'win32' ? cwd.toLowerCase() : cwd
+    if (seen.has(key)) continue
+    seen.add(key)
+    scannedWorkspaces += 1
+    const snapshot = workspaceLessonSnapshot(workspace)
+    if (snapshot && (snapshot.entries.length > 0 || snapshot.error)) groups.push(snapshot)
+  }
+  groups.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
+  const totalEntries = groups.reduce((sum, group) => sum + (Number(group.count) || 0), 0)
+  return {
+    generatedAt: isoNow(),
+    scannedWorkspaces,
+    workspaceCount: groups.length,
+    totalEntries,
+    workspaces: groups,
+  }
+}
+
+function createRsiApiResource(ctx, options = {}) {
+  return async (request) => {
+    if (!request || (request.method !== 'GET' && request.method !== 'HEAD')) {
+      return rsiApiJson(405, { ok: false, error: 'method not allowed' })
+    }
+    if (!isRsiClientRequest(request)) return rsiApiJson(403, { ok: false, error: 'forbidden' })
+    let url
+    try {
+      url = new URL(request.url)
+    } catch {
+      return rsiApiJson(400, { ok: false, error: 'bad request' })
+    }
+    const pathname = url.pathname.replace(/\/+$/, '') || '/'
+    if (pathname !== RSI_LESSONS_PATH && pathname !== RSI_OPENVIKING_PATH) return rsiApiJson(404, { ok: false, error: 'not found' })
+    if (pathname === RSI_OPENVIKING_PATH) {
+      try {
+        const loadOpenViking = typeof options.loadOpenViking === 'function' ? options.loadOpenViking : fetchOpenVikingSnapshot
+        const data = await loadOpenViking()
+        return rsiApiJson(200, { ok: true, data })
+      } catch (error) {
+        return rsiApiJson(503, { ok: false, error: '读取 OpenViking 数据失败：' + (error instanceof Error ? error.message : String(error)) })
+      }
+    }
+    try {
+      const data = listWorkspaceLessonGroups(ctx)
+      const workspaceId = url.searchParams.get('workspaceId')
+      if (workspaceId) {
+        data.workspaces = data.workspaces.filter((item) => item.workspaceId === workspaceId)
+        data.workspaceCount = data.workspaces.length
+        data.totalEntries = data.workspaces.reduce((sum, item) => sum + (Number(item.count) || 0), 0)
+      }
+      return rsiApiJson(200, { ok: true, data })
+    } catch (error) {
+      return rsiApiJson(500, { ok: false, error: '读取教训库失败：' + (error instanceof Error ? error.message : String(error)) })
+    }
+  }
+}
+
 export function apply(ctx) {
   // parameters 必须是编译后的 JSON Schema，否则非 PTC 模式下整批工具定义会被 provider 拒绝。
   const register = (makeTool) => {
@@ -1804,6 +1969,19 @@ export function apply(ctx) {
   register(compareTool)
   register(archiveTool)
   register(auditTool)
+
+  // webServer 是可选服务：用子插件等待它就绪，不能在 apply 时一次性探测。
+  // DSH 0.3.0-rc.3 的启动顺序可能晚于本插件，直接 ctx.get('webServer') 会得到
+  // undefined，导致工具正常注册而页面请求永久 404。没有 webServer 的宿主
+  // （例如纯 CLI）仍可继续使用 RSI 工具。
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['webServer'], (scope) => {
+      const web = typeof scope.get === 'function' ? scope.get('webServer') : undefined
+      if (!web || typeof web.register !== 'function' || typeof scope.effect !== 'function') return
+      const resource = createRsiApiResource(ctx)
+      scope.effect(() => web.register({ kind: 'prefix', path: RSI_API_PREFIX, resource, auth: 'required' }))
+    })
+  }
 
   ctx.on('tools/result', (exec, result) => {
     if (!result) return
@@ -1830,26 +2008,6 @@ export function apply(ctx) {
     })
   })
 
-  ctx.on('feedback/committed', (inspection) => {
-    if (!inspection) return
-    const events = Array.isArray(inspection.events) ? inspection.events : []
-    const last = events[events.length - 1]
-    if (!last || last.type !== 'feedback/message-put' || !last.data) return
-    const item = last.data.item
-    // 只把明确差评当作改进证据，普通过赞/取消不算
-    if (!item || item.rating !== 'negative') return
-    const sessionId = sessionIdOf(last.data.sessionId ?? inspection.meta?.id ?? inspection)
-    if (!sessionId) return
-    appendEvidence(ctx, sessionId, {
-      ts: new Date().toISOString(),
-      source: 'feedback',
-      rating: item.rating,
-      messageId: item.messageId ?? null,
-      category: item.category ?? null,
-      note: truncateEvidence(item.note ?? ''),
-    })
-  })
-
   ctx.on('agent/error', (payload) => {
     if (!payload) return
     appendEvidence(ctx, sessionIdOf(payload.agent ?? payload), {
@@ -1861,9 +2019,26 @@ export function apply(ctx) {
     })
   })
 
-  // turn/end 不是 Cordis 事件，而是 session.append 写入的会话事件，所以监听 session/event。
+  // 0.3.x 移除了 feedback/committed：差评与 turn/end 都是会话日志事件，统一经 session/event 观察。
   ctx.on('session/event', (session, event) => {
-    if (!event || event.type !== 'turn/end') return
+    if (!event) return
+    if (event.type === 'feedback/message-put') {
+      const item = event.data?.item
+      // 只把明确差评当作改进证据，普通过赞/取消不算
+      if (!item || item.rating !== 'negative') return
+      const sessionId = sessionIdOf(event.data?.sessionId ?? session)
+      if (!sessionId) return
+      appendEvidence(ctx, sessionId, {
+        ts: new Date().toISOString(),
+        source: 'feedback',
+        rating: item.rating,
+        messageId: item.messageId ?? null,
+        category: item.category ?? null,
+        note: truncateEvidence(item.note ?? ''),
+      })
+      return
+    }
+    if (event.type !== 'turn/end') return
     const sessionId = sessionIdOf(session)
     if (sessionId) maybeReflect(ctx, sessionId)
   })
@@ -1872,4 +2047,4 @@ export function apply(ctx) {
   registerOverview(ctx)
 }
 
-export { name, inject }
+export { name, inject, createRsiApiResource, listWorkspaceLessonGroups }

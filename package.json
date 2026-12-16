@@ -1,10 +1,10 @@
 {
   "name": "dsh-rsi",
-  "version": "1.5.0",
+  "version": "1.7.0",
   "type": "module",
-  "description": "Recursive self-improvement for DeepSeek Harness: plan repeated probe runs, compare variants, score with tamper-checked rubrics, audit writes, adopt behind smoke checks and rollback, then review every workspace's evidence and lessons in one global sidebar overview with a cross-workspace experience ledger.",
+  "description": "Recursive self-improvement for DeepSeek Harness: plan repeated probe runs, compare variants, score with tamper-checked rubrics, audit writes, adopt behind smoke checks and rollback, review every workspace's evidence and lessons in a global overview with a cross-workspace ledger, and inspect live workspace lessons and read-only OpenViking memory data in the sidebar.",
   "engines": {
-    "dsh": "^0.2.3-alpha.2"
+    "dsh": "^0.3.0-rc.2"
   },
   "exports": {
     ".": "./index.js",

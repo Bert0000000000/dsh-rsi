@@ -1,0 +1,364 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import path from 'node:path'
+import vm from 'node:vm'
+import { fileURLToPath } from 'node:url'
+
+const here = path.dirname(fileURLToPath(import.meta.url))
+const root = path.join(here, '..')
+const clientSource = fs.readFileSync(path.join(root, 'client.js'), 'utf8')
+const pkg = JSON.parse(fs.readFileSync(path.join(root, 'package.json'), 'utf8'))
+
+/** 收集桩 createElement 树里的纯文本，用于校验页面文案而不引入浏览器环境。 */
+function textOf(node) {
+  if (node == null || typeof node === 'boolean') return ''
+  if (typeof node === 'string' || typeof node === 'number') return String(node)
+  if (Array.isArray(node)) return node.map(textOf).join(' ')
+  return textOf(node.children)
+}
+
+function findNode(node, predicate) {
+  if (!node || typeof node !== 'object') return null
+  if (Array.isArray(node)) {
+    for (const child of node) {
+      const found = findNode(child, predicate)
+      if (found) return found
+    }
+    return null
+  }
+  if (predicate(node)) return node
+  return findNode(node.children, predicate)
+}
+
+/** 最小 React hook 测试桩：仅实现 RsiMain 用到的 useState/useEffect/useCallback。 */
+function createReactHarness({ overrideState, fetchImpl } = {}) {
+  const effects = []
+  let state = overrideState
+  let initialized = overrideState !== undefined
+  const React = {
+    Fragment: Symbol.for('react.fragment'),
+    createElement(type, props, ...children) {
+      return { type, props: props ?? {}, children }
+    },
+    useState(initial) {
+      if (!initialized) {
+        state = typeof initial === 'function' ? initial() : initial
+        initialized = true
+      }
+      const setState = (next) => { state = typeof next === 'function' ? next(state) : next }
+      return [state, setState]
+    },
+    useEffect(effect) { effects.push(effect) },
+    useCallback(fn) { return fn },
+  }
+  return {
+    React,
+    effects,
+    getState: () => state,
+    fetchImpl,
+  }
+}
+
+function loadClient(harness) {
+  let loaded
+  const sandbox = {
+    window: {
+      __ModuleLoader__: {
+        load(definition) { loaded = definition },
+      },
+    },
+    fetch: (...args) => {
+      if (!harness.fetchImpl) throw new Error('测试未配置 fetch')
+      return harness.fetchImpl(...args)
+    },
+  }
+  vm.runInNewContext(clientSource, sandbox)
+  assert.ok(loaded, 'client.js 应调用 __ModuleLoader__.load')
+  assert.equal(loaded.id, 'dsh-rsi')
+  const plugin = loaded.factory((id) => {
+    assert.equal(id, 'react')
+    return harness.React
+  })
+  return { loaded, plugin }
+}
+
+function captureRegistrations(plugin) {
+  assert.deepEqual(Array.from(plugin.inject), ['slots'])
+  const requested = []
+  const registrations = []
+  const ctx = {
+    slots: {
+      inject(key, callback) {
+        requested.push(key)
+        return callback()
+      },
+      register(options, component) {
+        registrations.push({ options, component })
+        return () => {}
+      },
+    },
+  }
+  plugin.apply(ctx)
+  // 同一 name 下可以同时存在多个入口：远端「RSI 总览」与本分支「RSI 改进」共存。
+  const byName = new Map(registrations.map((entry) => {
+    const id = entry.options.key ?? entry.options.id ?? ''
+    return [entry.options.name + ':' + id, entry]
+  }))
+  return { requested, registrations, byName }
+}
+
+async function waitFor(predicate, label) {
+  for (let i = 0; i < 80; i += 1) {
+    if (predicate()) return
+    await new Promise((resolve) => setImmediate(resolve))
+  }
+  throw new Error('等待超时：' + label)
+}
+
+test('client 注册左侧菜单、主页面与会话面板 section，主页面初始读取教训库', () => {
+  const harness = createReactHarness()
+  const { plugin } = loadClient(harness)
+  const { requested, registrations, byName } = captureRegistrations(plugin)
+  assert.deepEqual(
+    Array.from(requested),
+    ['main', 'sidebar.panellist', 'conversation.session.panel.section', 'sidebar.panellist', 'main'],
+  )
+  assert.equal(registrations.length, 5, '应同时注册「RSI 改进」三项和远端「RSI 总览」两项')
+
+  const main = byName.get('main:rsi')
+  const sidebar = byName.get('sidebar.panellist:rsi')
+  const section = byName.get('conversation.session.panel.section:rsi-review')
+  assert.ok(main && sidebar && section)
+  const overviewSidebar = byName.get('sidebar.panellist:rsi-overview')
+  const overviewMain = byName.get('main:rsi-overview')
+  assert.ok(overviewSidebar && overviewMain, '远端「RSI 总览」入口与主页面应保留')
+  assert.equal(overviewSidebar.options.order, 1)
+  assert.equal(overviewSidebar.options.label(), 'RSI 总览')
+  assert.equal(overviewMain.options.key, 'rsi-overview')
+
+  // 左侧菜单：图标 + 标签，id 必须与 main.key 一致，DSH 才能选中对应主页面。
+  assert.equal(main.options.key, 'rsi')
+  assert.equal(sidebar.options.id, 'rsi')
+  assert.equal(sidebar.options.id, main.options.key)
+  assert.equal(sidebar.options.order, 2)
+  assert.equal(sidebar.options.label, 'RSI 改进')
+  const icon = sidebar.component({ size: 18, active: true })
+  assert.ok(icon, '菜单图标组件应返回可渲染节点')
+
+  // 主页面初始渲染：加载态、标题、版本与全部 12 个工具均可见，且已安排加载教训。
+  assert.equal(typeof main.component, 'function')
+  const pageText = textOf(main.component({}))
+  assert.ok(pageText.includes('RSI 改进'))
+  assert.ok(pageText.includes('经验教训'))
+  assert.ok(pageText.includes('正在读取经验教训'))
+  assert.ok(pageText.includes('运行中'))
+  assert.ok(pageText.includes('dsh-rsi ' + pkg.version), '主页面版本徽标应与 package.json 同步')
+  for (const name of [
+    'rsi-plan', 'rsi-run', 'rsi-collect', 'rsi-compare', 'rsi-audit', 'rsi-archive',
+    'rsi-evidence', 'rsi-propose', 'rsi-review', 'rsi-adopt', 'rsi-lesson', 'rsi-status',
+  ]) {
+    assert.ok(pageText.includes(name), '主页面缺少工具 ' + name)
+  }
+  assert.equal(harness.effects.length, 1, '主页面应通过 useEffect 安排教训库加载')
+
+  // 会话侧栏 section：保留原有审核指引。
+  assert.equal(section.options.name, 'conversation.session.panel.section', 'DSH 0.3.x 要求 register 显式声明 name')
+  assert.equal(section.options.id, 'rsi-review')
+  assert.equal(section.options.order, 50)
+  assert.equal(section.options.label, 'RSI 改进')
+  assert.ok(textOf(section.component()).includes('rsi-adopt'))
+})
+
+test('主页面从只读接口加载真实教训，渲染条目并支持刷新', async () => {
+  const payload = {
+    ok: true,
+    data: {
+      generatedAt: '2026-12-15T14:00:00.000Z',
+      scannedWorkspaces: 4,
+      workspaceCount: 1,
+      totalEntries: 2,
+      workspaces: [
+        {
+          workspaceId: 'w-rsi',
+          title: 'DSH-RSI',
+          path: 'D:\\Projects\\DSH-RSI',
+          count: 2,
+          updatedAt: '2026-12-15T13:14:52.698Z',
+          truncated: false,
+          entries: [
+            { ts: '2026-12-15T13:10:40.028Z', tag: 'compat', text: '兼容性教训正文' },
+            { ts: '2026-12-15T13:14:52.698Z', tag: 'startup', text: '启动冒烟教训正文' },
+          ],
+        },
+      ],
+    },
+  }
+  const calls = []
+  const harness = createReactHarness({
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options })
+      return { ok: true, status: 200, json: async () => payload }
+    },
+  })
+  const { plugin } = loadClient(harness)
+  const main = captureRegistrations(plugin).byName.get('main:rsi')
+
+  assert.ok(textOf(main.component({})).includes('正在读取经验教训'))
+  harness.effects[0]()
+  await waitFor(() => harness.getState().status === 'ready', '教训库加载完成')
+
+  const pageText = textOf(main.component({}))
+  assert.ok(pageText.includes('2 条 · 1 个项目'))
+  assert.ok(pageText.includes('2 条教训'), '主页面顶部应显示教训数量徽标')
+  assert.ok(pageText.includes('DSH-RSI'))
+  assert.ok(pageText.includes('D:\\Projects\\DSH-RSI'))
+  assert.ok(pageText.includes('compat'))
+  assert.ok(pageText.includes('startup'))
+  assert.ok(pageText.includes('兼容性教训正文'))
+  assert.ok(pageText.includes('启动冒烟教训正文'))
+
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/rsi/api/lessons')
+  assert.equal(calls[0].options.credentials, 'same-origin')
+  assert.equal(calls[0].options.headers['x-rsi-client'], '1')
+
+  const refresh = findNode(main.component({}), (node) => node.props && node.props.className === 'rsi-refresh')
+  assert.ok(refresh, '应渲染刷新按钮')
+  assert.equal(refresh.props.type, 'button')
+  assert.equal(refresh.props.disabled, false)
+  refresh.props.onClick()
+  await waitFor(() => calls.length === 2 && harness.getState().status === 'ready', '刷新完成')
+  assert.equal(calls[1].url, '/rsi/api/lessons')
+})
+
+test('主页面显示教训库读取失败与空状态提示', () => {
+  const errorHarness = createReactHarness({
+    overrideState: { status: 'error', groups: [], totalEntries: 0, scannedWorkspaces: 0, generatedAt: '', error: 'HTTP 403' },
+  })
+  const errorMain = captureRegistrations(loadClient(errorHarness).plugin).byName.get('main:rsi')
+  const errorText = textOf(errorMain.component({}))
+  assert.ok(errorText.includes('读取教训库失败'))
+  assert.ok(errorText.includes('HTTP 403'))
+
+  const emptyHarness = createReactHarness({
+    overrideState: { status: 'ready', groups: [], totalEntries: 0, scannedWorkspaces: 3, generatedAt: '', error: '' },
+  })
+  const emptyMain = captureRegistrations(loadClient(emptyHarness).plugin).byName.get('main:rsi')
+  const emptyText = textOf(emptyMain.component({}))
+  assert.ok(emptyText.includes('还没有经验教训'))
+  assert.ok(emptyText.includes('已检查 3 个项目工作区'))
+})
+
+test('主页面以 rsi-page 为独立滚动容器，长内容放在内部居中列', () => {
+  const harness = createReactHarness()
+  const main = captureRegistrations(loadClient(harness).plugin).byName.get('main:rsi')
+  const tree = main.component({})
+  const page = findNode(tree, (node) => node.props && node.props.className === 'rsi-page')
+  const style = findNode(tree, (node) => node.type === 'style')
+  assert.ok(page, '主页面根容器应使用 rsi-page')
+  assert.ok(style, '主页面应注入自己的样式')
+  const inner = findNode(page.children, (node) => node.props && node.props.className === 'rsi-page-inner')
+  assert.ok(inner, '内容应位于 rsi-page-inner 中，使滚动条贴在主面板边缘')
+  assert.equal(page.children.length, 1)
+  assert.ok(textOf(inner).includes('RSI 改进'))
+
+  const css = textOf(style)
+  assert.match(css, /\.rsi-page\{[^}]*height:100%[^}]*min-height:0[^}]*overflow-y:auto/, 'rsi-page 必须占满主面板高度并纵向滚动')
+  assert.match(css, /\.rsi-page-inner\{[^}]*max-width:1160px[^}]*margin:0 auto/, 'rsi-page-inner 负责居中内容列')
+})
+
+test('OpenViking 组件加载真实快照，展示服务、分类、记忆与任务并支持筛选和刷新', async () => {
+  const payload = {
+    ok: true,
+    data: {
+      generatedAt: '2026-12-16T17:20:00.000Z',
+      endpoint: 'http://127.0.0.1:1933',
+      service: {
+        healthy: true,
+        ready: true,
+        version: 'v0.5.9',
+        accountId: 'personal',
+        userId: 'alice',
+        checks: [{ id: 'vectordb', status: 'ok' }, { id: 'embedding', status: 'degraded' }],
+      },
+      memory: {
+        total: 3,
+        categories: [{ id: 'preferences', count: 1 }, { id: 'entities', count: 1 }, { id: 'events', count: 1 }],
+        entries: [
+          { uri: 'viking://user/alice/memories/entities/tools/openviking.md', path: 'entities/tools/openviking.md', title: 'openviking', category: 'entities', updatedAt: '2026-12-16T17:03:59.000Z', preview: '长期记忆与跨会话语义召回' },
+          { uri: 'viking://user/alice/memories/events/2026/12/demo.md', path: 'events/2026/12/demo.md', title: 'demo', category: 'events', updatedAt: '2026-12-16T16:00:00.000Z', preview: '一次真实事件摘要' },
+          { uri: 'viking://user/alice/memories/preferences/alice/style.md', path: 'preferences/alice/style.md', title: 'style', category: 'preferences', updatedAt: '2026-12-16T15:00:00.000Z', preview: '偏好简洁更新' },
+        ],
+        truncated: false,
+      },
+      tasks: { available: true, total: 4, counts: { running: 1, pending: 0, completed: 2, failed: 1, cancelled: 0 } },
+    },
+  }
+  const calls = []
+  const harness = createReactHarness({
+    fetchImpl: async (url, options) => {
+      calls.push({ url, options })
+      return { ok: true, status: 200, json: async () => payload }
+    },
+  })
+  const { plugin } = loadClient(harness)
+  const View = plugin.components.RsiOpenViking
+  assert.equal(typeof View, 'function')
+  assert.ok(textOf(View({})).includes('正在读取 OpenViking 记忆'))
+
+  harness.effects[0]()
+  await waitFor(() => harness.getState().status === 'ready', 'OpenViking 加载完成')
+  let tree = View({})
+  let text = textOf(tree)
+  assert.ok(text.includes('OpenViking 记忆'))
+  assert.ok(text.includes('3 条 · 3 个分类'))
+  assert.ok(text.includes('服务就绪'))
+  assert.ok(text.includes('v0.5.9'))
+  assert.ok(text.includes('personal / alice'))
+  assert.ok(text.includes('http://127.0.0.1:1933'))
+  assert.ok(text.includes('向量库 正常'))
+  assert.ok(text.includes('嵌入 degraded'))
+  assert.ok(text.includes('长期记忆与跨会话语义召回'))
+  assert.ok(text.includes('一次真实事件摘要'))
+  assert.ok(text.includes('偏好简洁更新'))
+  assert.ok(text.includes('运行中 1'))
+  assert.ok(text.includes('已完成 2'))
+  assert.ok(text.includes('失败 1'))
+  assert.ok(text.includes('最近 4 条任务'))
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].url, '/rsi/api/openviking')
+  assert.equal(calls[0].options.credentials, 'same-origin')
+  assert.equal(calls[0].options.headers['x-rsi-client'], '1')
+
+  const entityFilter = findNode(tree, (node) => node.props && node.props.className === 'rsi-ov-filter' && textOf(node).startsWith('实体'))
+  assert.ok(entityFilter, '应渲染实体分类筛选按钮')
+  assert.equal(entityFilter.props['aria-pressed'], false)
+  entityFilter.props.onClick()
+  tree = View({})
+  const gridText = textOf(findNode(tree, (node) => node.props && node.props.className === 'rsi-ov-grid'))
+  assert.ok(gridText.includes('长期记忆与跨会话语义召回'))
+  assert.ok(!gridText.includes('一次真实事件摘要'))
+  assert.ok(!gridText.includes('偏好简洁更新'))
+
+  const refresh = findNode(tree, (node) => node.props && node.props['aria-label'] === '刷新 OpenViking 数据')
+  assert.ok(refresh)
+  refresh.props.onClick()
+  await waitFor(() => calls.length === 2 && harness.getState().status === 'ready', 'OpenViking 刷新完成')
+  assert.equal(calls[1].url, '/rsi/api/openviking')
+})
+
+test('OpenViking 组件展示不可用与错误状态', async () => {
+  const harness = createReactHarness({
+    fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({ ok: false, error: '读取 OpenViking 数据失败：无法连接 OpenViking' }) }),
+  })
+  const { plugin } = loadClient(harness)
+  const View = plugin.components.RsiOpenViking
+  View({})
+  harness.effects[0]()
+  await waitFor(() => harness.getState().status === 'error', 'OpenViking 错误状态')
+  const text = textOf(View({}))
+  assert.ok(text.includes('读取 OpenViking 数据失败'))
+  assert.ok(text.includes('无法连接 OpenViking'))
+  assert.ok(text.includes('只读，不会修改记忆'))
+})

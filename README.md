@@ -1,6 +1,6 @@
 # dsh-rsi
 
-DeepSeek Harness 的 RSI（Recursive Self-Improvement）工具包：把 Harness² 的 Propose–Probe–Compose 循环固化为 12 个全局工具，补齐「失败证据自动收集 → 反思任务卡 → 巡检摘要 → 提案审核 → 采纳（冒烟 + 回滚）→ 教训沉淀」闭环，并提供一个全局侧栏总览和跨工作区经验账本。工作区数据仍写在各工作区 `.rsi`；汇总账本写到 `~/.dsh/rsi`。
+DeepSeek Harness 的 RSI（Recursive Self-Improvement）工具包：把 Harness² 的 Propose–Probe–Compose 循环固化为 12 个全局工具，补齐「失败证据自动收集 → 反思任务卡 → 巡检摘要 → 提案审核 → 采纳（冒烟 + 回滚）→ 教训沉淀」闭环。左侧栏提供两个互补入口：**「RSI 总览」**聚合所有工作区的实验、证据、教训与提案，并用 `~/.dsh/rsi` 账本沉淀跨工作区经验；**「RSI 改进」**实时读取已登记工作区的经验教训，并只读展示本机 OpenViking 服务、分类记忆与抽取任务，均支持手动刷新。工作区写入限制在 `.rsi` 目录（以及 adopt 允许的 harness 文件）内。
 
 ## 工具
 
@@ -38,10 +38,10 @@ rsi-archive → .rsi/runs/_archive/<ts>-<runId>，索引保留 parent/children �
 ## 自动闭环（Tier 3 + Tier 4）
 
 ```
-tools/result(isError) ┐
-agent/error          ├→ .rsi/evidence/<session>.jsonl（先脱敏再落盘）
-feedback/committed   ┘        │
-                              │ 每轮 turn/end（session/event）
+tools/result(isError)           ┐
+agent/error                     ├→ .rsi/evidence/<session>.jsonl（先脱敏再落盘）
+session/event（差评 message-put）┘        │
+                                          │ 每轮 turn/end（session/event）
                               ▼
                 新增证据 ≥ 3 且距上次 ≥ 5 分钟
                               │
@@ -56,6 +56,7 @@ feedback/committed   ┘        │
                               → rsi-adopt(proposalId) → applied → rsi-lesson 沉淀
 ```
 
+- 差评证据经 `session/event` 观察 `feedback/message-put`：DSH 0.3.x 已移除旧的 `feedback/committed` 事件，只记录 `rating === 'negative'` 的提交，过赞与 `feedback/message-delete` 不入证据库。
 - 水位与冷却记在 `.rsi/state/reflection.json`：反思按会话隔离，摘要用已消化清单（`digestConsumed[]`）判定未消化卡片。状态文件损坏会转存 `.corrupt-<stamp>.json` 并在 `rsi-status` 的 `stateError` 中告警。
 - 证据写入前经 `redactSecrets` 脱敏（OpenAI/AWS/GitHub/Slack 令牌、JWT、`Bearer` 头、`api_key|token|secret|password` 赋值），再按 500 字符截断；证据文件超 200 行或 200KB 时轮转 `.1.jsonl`。
 - 反思卡与巡检摘要只做提示与证据摘要，不自动改任何 harness 文件；采纳必须经过 `rsi-review approve` + `rsi-adopt`。
@@ -101,13 +102,13 @@ feedback/committed   ┘        │
 ## 单测
 
 ```bash
-node --test "test/*.test.mjs"   # 32 项：schema/fsx/redact/regex-safe/rubric/compose/compare/overview + 集成
+node --test "test/*.test.mjs"
 ```
 
-- `test/integration.test.mjs` 用 fake ctx 注册全部 12 工具，覆盖 plan→重复→collect、compare+judge、预算/非法 edits 拒绝、archive/restore、audit、adopt 冒烟回滚与门禁、证据脱敏。
-- `test/overview.test.mjs` 覆盖跨工作区聚合：合并 evidence/lessons、给条目打 workspace 标签、排除没有 `.rsi` 的候选。
-- `test/overview-server.test.mjs` 覆盖 Host 路由注册：prefix/path/auth，以及空 ctx 的安全跳过。
-- 代码按职责拆在 `lib/`：`fsx`（文件与哈希、原子写）、`schema`（参数编译）、`text`、`redact`、`regex-safe`、`rubric`（评分与聚合）、`compose`（组件合成）、`compare`（目录 diff）、`runs`（run 目录与索引）、`audit`（写隔离扫描）。不引入任何 npm 依赖。
+- `test/integration.test.mjs` 用 fake ctx 注册全部 12 工具，覆盖 plan→重复→collect、compare+judge、预算/非法 edits 拒绝、archive/restore、audit、adopt 冒烟回滚与门禁、证据脱敏与 `feedback/message-put` 差评采集，以及只读教训 API 的登记工作区过滤与同源校验、OpenViking 只读接口、webServer 晚于 RSI 就绪时的延迟注册和纯 CLI 场景。
+- `test/overview.test.mjs` 覆盖跨工作区聚合：合并 evidence/lessons、给条目打 workspace 标签、排除没有 `.rsi` 的候选；`test/overview-server.test.mjs` 覆盖 Host 路由注册：prefix/path/auth，以及空 ctx 的安全跳过；`test/auto-sync.test.mjs` 覆盖 `rsi-lesson` 成功后自动合并到跨工作区账本。
+- `test/openviking.test.mjs` 覆盖只读快照聚合、凭证不泄露与请求失败降级；`test/client.test.mjs` 校验「RSI 改进」主页面、菜单和会话侧栏注册，以及远端「RSI 总览」入口共存、主页面版本、12 工具速查、真实教训加载/刷新/失败/空状态、OpenViking 面板加载/筛选/刷新/失败状态和独立滚动容器布局。
+- 代码按职责拆在 `lib/`：`fsx`（文件与哈希、原子写）、`schema`（参数编译）、`text`、`redact`、`regex-safe`、`rubric`（评分与聚合）、`compose`（组件合成）、`compare`（目录 diff）、`runs`（run 目录与索引）、`audit`（写隔离扫描）、`overview`（跨工作区聚合与账本）、`overview-server`（总览 Host 路由）、`openviking`（只读快照聚合）。不引入任何 npm 依赖。
 
 ## 约束
 
@@ -154,14 +155,24 @@ node --test "test/*.test.mjs"   # 32 项：schema/fsx/redact/regex-safe/rubric/c
    dsh plugin --profile web add -w "https://github.com/Bert0000000000/dsh-rsi/releases/download/v1.5.0/dsh-rsi-1.5.0.tgz"
    ```
 
-安装后 12 个 `rsi-*` 工具出现在模型工具集中（PTC 模式下以程序内 SDK 声明出现）；客户端全局侧栏面板「RSI 总览」显示所有工作区的实验、证据、教训和提案，账本页可手动/自动同步。
+安装后 12 个 `rsi-*` 工具出现在模型工具集中（PTC 模式下以程序内 SDK 声明出现）。客户端提供两类入口：
+
+- **左侧栏「RSI 总览」**：全局侧栏面板，聚合所有工作区的实验、证据、教训和提案；账本页可手动同步，`rsi-lesson` / `rsi-adopt` 成功后也会自动同步到 `~/.dsh/rsi`。
+- **左侧一级菜单「RSI 改进」**：图标 + 菜单行，点击进入主页面。主页面顶部「经验教训」实时读取已登记工作区的 `.rsi/memory/harness-lessons.md`（按项目分组显示标签、时间与正文，支持手动刷新）；「OpenViking 记忆」只读展示本机服务健康与就绪检查、版本/身份/地址、按分类筛选的记忆卡片（标题、路径、摘要、更新时间）和最近任务状态计数，支持手动刷新与加载/错误/不可用状态；下方保留自改进闭环、12 个工具速查与可直接对 Agent 说的示例指令。只读接口 `GET /rsi/api/lessons` 与 `GET /rsi/api/openviking` 均要求已认证且同源的 `x-rsi-client: 1` 请求：前者只枚举 `workspaceRegistry` 中登记的工作区，不接受任意文件路径；后者服务端读取本机 OpenViking 配置并访问 `/health`、`/ready`、个人记忆目录与 `/api/v1/tasks`，API Key 仅用于服务端请求，绝不下发到浏览器。
+- **会话侧栏「RSI 改进」section**：当前会话的实验、证据、提案与采纳审核速查。两处均为操作指引，实时数据以对话中的 `rsi-*` 工具返回和当前工作区 `.rsi/` 文件为准。
+
 ## 调研
 
 Harness² 的方法、社区 `dsh-harness2` 在 DSH 里的调用链、成本与可借鉴点，见 [docs/harness2.md](docs/harness2.md)。
 
 ## 版本
 
-- 1.5.0：合并全局总览/账本页面；新增 `~/.dsh/rsi` 跨工作区账本、手动同步，以及 `rsi-lesson` / `rsi-adopt` 成功后的自动同步；`dsh.client` 改为 slots 全局面板，不再依赖会话 inject。
+- 1.7.0：合并远端 v1.5.0 的「RSI 总览」与跨工作区经验账本，同时保留本分支的「RSI 改进」主页面、实时经验教训和只读 OpenViking 面板；两个侧栏入口和两项只读 API 可同时使用。OpenViking 面板新增 `lib/openviking.js` 聚合本机服务健康/就绪检查、个人记忆目录分类与摘要、最近抽取任务计数；新增同源只读接口 `GET /rsi/api/openviking`，凭证由服务端从 `OPENVIKING_URL`/`OPENVIKING_API_KEY` 或 `~/.openviking/ovcli.conf` 解析且永不下发到客户端；网络失败返回可解释的 503，任务接口异常时记忆面板仍可用；补接口安全、配置解析、降级与客户端加载/筛选/刷新/错误状态测试。
+- 1.6.2：修复 DSH 更新后左侧「RSI 改进」报「读取教训库失败 HTTP 404」：HTTP 只读接口原先在 `apply()` 时只查询一次 `webServer`，当它比 RSI 晚就绪时会被静默跳过；改用 Cordis 子插件 `ctx.inject(['webServer'], …)` 等 HTTP 服务就绪后再注册 `/rsi/api`，并用子作用域的 `effect` 管理路由释放。12 个工具仍独立注册，纯 CLI 无 webServer 时不受影响；补延迟注册与纯 CLI 回归测试（35 项）。
+- 1.6.1：修复左侧菜单主页面无法滚动：`rsi-page` 改为占满主面板高度（`height:100%; min-height:0`）的独立纵向滚动容器（`overflow-y:auto`、`overscroll-behavior:contain`、`scrollbar-gutter:stable`），内容移入 `rsi-page-inner` 居中列，滚动条贴在主面板边缘；补布局单测。
+- 1.6.0：左侧菜单主页面新增「经验教训」实时面板：经 Host 只读接口读取所有已登记工作区的 `.rsi/memory/harness-lessons.md`，按项目分组展示标签/时间/正文，支持加载、刷新、错误与空状态，顶部徽标显示教训总数；接口要求认证 + 同源标记并拒绝任意路径；补客户端异步渲染与 API 安全单测。
+- 1.5.0：远端主线新增全局「RSI 总览」和 `~/.dsh/rsi` 跨工作区经验账本，支持手动与自动同步；本分支同期新增「RSI 改进」一级菜单、实时经验教训入口，二者已在 1.7.0 合并。
+- 1.4.2：适配 DSH 0.3.0-rc.2（`engines.dsh` 改为 `^0.3.0-rc.2`）；差评证据改由 `session/event` 的 `feedback/message-put` 采集（替代已移除的 `feedback/committed`）；客户端 section 注册补上必填的 `name`；补集成与客户端单测。
 - 1.4.1：修复 `rsi-compare` 省略 `judge` 时返回 `judge:null` 违反自身 `output.schema`（运行时输出校验报 `value.judge must be an object`）；集成测试的 `call()` 现在按每个工具的 `output.schema` 校验返回值，防同类回归。
 - 1.4.0（B + C 批）：重复采样与统计判定（`repeats`/`minPassRate`/均值与标准差、缺跑记 0）；对比式探测 `rsi-compare`（目录 diff + judge）；组件级编辑合成（8 组件 `edits`）；`command` 评分项；预算校验与 `mode`（parallel/sequential）+ `meta` 复现元数据；`rsi-archive` 归档与 parent/children 血缘索引；采纳冒烟校验与自动回滚（C1）；写隔离审计 `rsi-audit`（C2）；证据脱敏（C3）；`stamp()` 毫秒（C4）；ReDoS 防护（C5）；`lib/` 拆分 + `node --test` 28 项单测（C6）。
 - 1.3.0（A 批修复）：采纳门禁（`rsi-adopt` 必须带 approved 提案、`applied` 只能来自 `approved`、失败回滚）；采纳白名单 fail-closed；证据修复（读宿主 `exec.arguments`、只采差评反馈、按会话落库）；评分表完整性（sha256 比对、删除 `rubric` 覆盖参数）；评分语义（空文件失败、manual 不进分母、任一失败即未通过）；状态隔离（按会话水位、已消化清单、坏状态转存、证据轮转、原子写 + `.bak`）。
