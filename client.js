@@ -7,7 +7,16 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const RSI_VERSION = '1.8.0'
+    const RSI_VERSION = '1.9.0'
+
+    const SECTION_LINKS = [
+      { id: 'rsi-overview', label: '实验总览' },
+      { id: 'rsi-lessons', label: '经验教训' },
+      { id: 'rsi-openviking', label: 'OpenViking 记忆' },
+      { id: 'rsi-cycle', label: '自改进闭环' },
+      { id: 'rsi-tools', label: '工具速查' },
+      { id: 'rsi-start', label: '快速开始' },
+    ]
 
     const STEPS = [
       { num: '01', title: '规划', body: '固定统一任务 T、变体与评分表；登记 repeats、budget 与父代血缘。' },
@@ -85,23 +94,35 @@ window.__ModuleLoader__.load({
 
     const RSI_CSS = `
 .rsi-page{--rsi-radius:16px;--dsh-scrollbar-width:9px;--dsh-scrollbar-thumb-border:2px;position:relative;display:block;width:100%;height:100%;min-width:0;min-height:0;box-sizing:border-box;overflow-x:hidden;overflow-y:auto;overscroll-behavior:contain;scrollbar-gutter:stable;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:13px;line-height:1.55;text-align:left}
-.rsi-page-inner{position:relative;width:100%;max-width:1160px;margin:0 auto;padding:32px 36px 64px;box-sizing:border-box}
+ .rsi-page-inner{position:relative;width:100%;max-width:none;margin:0;padding:24px clamp(20px,2.4vw,38px) 56px;box-sizing:border-box}
 .rsi-page *{box-sizing:border-box}
-.rsi-hero{position:relative;display:flex;align-items:flex-start;justify-content:space-between;gap:24px;flex-wrap:wrap;padding:28px;border:1px solid var(--dsw-alias-border-l1);border-radius:20px;background:var(--dsw-alias-bg-layer-1);overflow:hidden}
-.rsi-hero::after{content:'';position:absolute;right:-96px;top:-130px;width:320px;height:320px;border-radius:50%;background:var(--dsw-alias-bg-layer-2);opacity:.7;pointer-events:none}
+ .rsi-hero{position:relative;display:block;padding:24px 28px 0;border:1px solid var(--dsw-alias-border-l1);border-radius:20px;background:linear-gradient(118deg,var(--dsw-alias-bg-layer-1) 0%,var(--dsw-alias-bg-layer-1) 68%,var(--dsw-alias-bg-layer-2) 100%);overflow:hidden}
+ .rsi-hero::after{content:'';position:absolute;right:-70px;top:-170px;width:360px;height:360px;border-radius:50%;background:var(--dsw-alias-bg-layer-2);opacity:.75;pointer-events:none}
+ .rsi-hero-top{position:relative;z-index:1;display:flex;align-items:flex-start;justify-content:space-between;gap:18px 28px;flex-wrap:wrap}
 .rsi-hero-main{position:relative;z-index:1;display:flex;align-items:flex-start;gap:18px;min-width:0}
 .rsi-mark{display:inline-flex;align-items:center;justify-content:center;flex:none;width:52px;height:52px;border-radius:15px;color:#ffffff;background:linear-gradient(135deg,#1f6feb 0%,#3b82f6 55%,#7aa7ff 100%);box-shadow:0 8px 22px rgba(31,111,235,.26)}
 .rsi-eyebrow{margin-bottom:3px;color:var(--dsw-alias-brand-primary);font-size:10.5px;font-weight:700;letter-spacing:.16em;line-height:1.5}
 .rsi-hero h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1.25}
-.rsi-hero p{max-width:670px;margin:8px 0 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.75}
-.rsi-overview-embed{height:clamp(500px,62vh,680px);margin-top:24px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);overflow:hidden}
+ .rsi-hero p{max-width:820px;margin:8px 0 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.75}
+ .rsi-section-nav{position:relative;z-index:1;display:flex;align-items:center;flex-wrap:wrap;gap:3px;margin-top:18px;padding:10px 0 12px;border-top:1px solid var(--dsw-alias-border-l1)}
+ .rsi-section-link{display:inline-flex;align-items:center;height:28px;padding:0 11px;border:0;border-radius:8px;background:transparent;color:var(--dsw-alias-label-secondary);font-family:inherit;font-size:11.5px;font-weight:600;line-height:1;white-space:nowrap;cursor:pointer;transition:background .15s,color .15s}
+ .rsi-section-link:hover{background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-primary)}
+ .rsi-section-link:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+ .rsi-overview-embed{height:clamp(500px,62vh,680px);margin-top:18px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);overflow:hidden;scroll-margin-top:18px}
 .rsi-badges{position:relative;z-index:1;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .rsi-pill{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11.5px;font-weight:600;white-space:nowrap}
 .rsi-pill-live{border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-state-success-primary)}
 .rsi-pill-count{border-color:var(--dsw-alias-border-l2);color:var(--dsw-alias-label-primary)}
 .rsi-live-dot{display:inline-block;width:6px;height:6px;border-radius:50%;background:currentColor}
-.rsi-section{margin-top:28px}
-.rsi-lesson-section{margin-top:24px}
+ .rsi-section{margin-top:28px}
+ .rsi-lesson-section{margin-top:24px}
+ .rsi-data-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:20px;align-items:start;margin-top:22px}
+ .rsi-data-grid>.rsi-section{margin-top:0;min-width:0}
+ .rsi-ov-section{scroll-margin-top:18px}
+ .rsi-lesson-section,.rsi-tools-section,.rsi-flow-section{scroll-margin-top:18px}
+ .rsi-guide-grid{display:grid;grid-template-columns:minmax(0,1.42fr) minmax(320px,.88fr);gap:20px;align-items:stretch;margin-top:26px}
+ .rsi-guide-grid>.rsi-section{margin-top:0;min-width:0}
+ .rsi-guide-grid .rsi-steps{grid-template-columns:repeat(2,minmax(0,1fr))}
 .rsi-section-head{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:6px 14px;margin-bottom:12px}
 .rsi-lessons-head{align-items:center}
 .rsi-lessons-title-wrap{display:flex;align-items:center;flex-wrap:wrap;gap:9px}
@@ -121,7 +142,7 @@ window.__ModuleLoader__.load({
 .rsi-state-hint{margin-top:5px!important;font-size:11.5px}
 .rsi-state-error{border-style:solid;border-color:var(--dsw-alias-state-error-primary)}
 .rsi-state-error strong{color:var(--dsw-alias-state-error-primary)}
-.rsi-lesson-groups{display:flex;flex-direction:column;gap:12px}
+.rsi-lesson-groups{display:flex;flex-direction:column;gap:12px;max-height:clamp(300px,52vh,560px);overflow-y:auto;overscroll-behavior:contain;padding-right:4px;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2) transparent}
 .rsi-lesson-group{border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);overflow:hidden}
 .rsi-workspace-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 20px;padding:13px 18px;border-bottom:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-layer-2)}
 .rsi-workspace-title{display:flex;align-items:center;gap:9px;min-width:0}
@@ -147,7 +168,7 @@ window.__ModuleLoader__.load({
 .rsi-step-num{margin-bottom:8px;color:var(--dsw-alias-brand-primary);font-size:11px;font-weight:700;letter-spacing:.08em;line-height:1.2}
 .rsi-step h3{margin:0 0 5px;font-size:13.5px;font-weight:650;line-height:1.4}
 .rsi-step p{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
-.rsi-tool-groups{display:grid;grid-template-columns:repeat(auto-fit,minmax(390px,1fr));gap:14px}
+ .rsi-tool-groups{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 .rsi-tool-group{padding:19px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);min-width:0}
 .rsi-group-head{display:flex;align-items:center;gap:9px;margin-bottom:13px}
 .rsi-group-icon{display:inline-flex;align-items:center;justify-content:center;flex:none;width:28px;height:28px;border-radius:8px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-brand-primary)}
@@ -157,7 +178,7 @@ window.__ModuleLoader__.load({
 .rsi-tool{min-width:0;padding:10px 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:10px;background:var(--dsw-alias-bg-base)}
 .rsi-tool code{display:block;margin-bottom:3px;color:var(--dsw-alias-label-primary);font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:11.5px;font-weight:650;line-height:1.5}
 .rsi-tool p{margin:0;color:var(--dsw-alias-label-secondary);font-size:11px;line-height:1.55}
-.rsi-start{display:grid;grid-template-columns:minmax(220px,.85fr) minmax(340px,1.45fr);gap:24px;margin-top:20px;padding:22px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1)}
+ .rsi-start{display:flex;flex-direction:column;justify-content:center;gap:14px;margin-top:0;padding:22px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);scroll-margin-top:18px}
 .rsi-start h3{margin:0 0 7px;font-size:14px;font-weight:650;line-height:1.4}
 .rsi-start p{margin:0;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.75}
 .rsi-prompts{display:flex;flex-direction:column;gap:8px;min-width:0}
@@ -183,7 +204,7 @@ window.__ModuleLoader__.load({
 .rsi-ov-filter:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
 .rsi-ov-filter-active{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-brand-primary)}
 .rsi-ov-filter-count{color:inherit;font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:10.5px;opacity:.8}
-.rsi-ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(300px,1fr));gap:12px}
+ .rsi-ov-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr));gap:12px;max-height:clamp(300px,52vh,560px);overflow-y:auto;overscroll-behavior:contain;padding-right:4px;scrollbar-width:thin;scrollbar-color:var(--dsw-alias-border-l2) transparent}
 .rsi-ov-memory{display:flex;flex-direction:column;gap:7px;min-width:0;padding:15px;border:1px solid var(--dsw-alias-border-l1);border-radius:12px;background:var(--dsw-alias-bg-base)}
 .rsi-ov-memory-head{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .rsi-ov-memory-title{margin:0;color:var(--dsw-alias-label-primary);font-size:13px;font-weight:650;line-height:1.55;overflow-wrap:anywhere}
@@ -196,8 +217,11 @@ window.__ModuleLoader__.load({
 .rsi-ov-task-running{color:var(--dsw-alias-brand-primary)}
 .rsi-ov-task-failed{color:var(--dsw-alias-state-error-primary)}
 .rsi-ov-sampled{margin-left:auto;font-size:11px;font-variant-numeric:tabular-nums;white-space:nowrap}
-@media (max-width:760px){.rsi-ov-grid{grid-template-columns:1fr}.rsi-ov-sampled{margin-left:0}}
-@media (max-width:760px){.rsi-page-inner{padding:20px 16px 48px}.rsi-hero{padding:20px}.rsi-start{grid-template-columns:1fr;gap:16px}.rsi-tool-groups{grid-template-columns:1fr}.rsi-group-hint{display:none}}
+ @media (max-width:1380px){.rsi-data-grid{grid-template-columns:1fr}}
+ @media (max-width:1100px){.rsi-guide-grid{grid-template-columns:1fr}}
+ @media (max-width:900px){.rsi-tool-groups{grid-template-columns:1fr}}
+ @media (max-width:760px){.rsi-ov-grid{grid-template-columns:1fr}.rsi-ov-sampled{margin-left:0}}
+ @media (max-width:760px){.rsi-page-inner{padding:18px 14px 44px}.rsi-hero{padding:20px 20px 0}.rsi-hero-top{gap:14px}.rsi-section-nav{margin-top:14px}.rsi-guide-grid .rsi-steps{grid-template-columns:1fr}.rsi-start{gap:14px}.rsi-group-hint{display:none}}
 @media (prefers-reduced-motion:reduce){.rsi-spin{animation:none}}
 `
 
@@ -412,7 +436,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'section',
-        { className: 'rsi-section rsi-lesson-section', 'aria-labelledby': 'rsi-lessons-title' },
+        { className: 'rsi-section rsi-lesson-section', id: 'rsi-lessons', 'aria-labelledby': 'rsi-lessons-title' },
         h(
           'div',
           { className: 'rsi-section-head rsi-lessons-head' },
@@ -630,7 +654,7 @@ window.__ModuleLoader__.load({
 
       return h(
         'section',
-        { className: 'rsi-section rsi-ov-section', 'aria-labelledby': 'rsi-ov-title' },
+        { className: 'rsi-section rsi-ov-section', id: 'rsi-openviking', 'aria-labelledby': 'rsi-ov-title' },
         h(
           'div',
           { className: 'rsi-section-head rsi-lessons-head' },
@@ -663,6 +687,16 @@ window.__ModuleLoader__.load({
         ),
         body,
       )
+    }
+
+    function scrollToRsiSection(id) {
+      if (typeof document === 'undefined' || typeof document.getElementById !== 'function') return
+      const target = document.getElementById(id)
+      if (!target || typeof target.scrollIntoView !== 'function') return
+      const reduceMotion = typeof window !== 'undefined'
+        && typeof window.matchMedia === 'function'
+        && window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      target.scrollIntoView({ behavior: reduceMotion ? 'auto' : 'smooth', block: 'start' })
     }
 
     function RsiMain() {
@@ -776,47 +810,85 @@ window.__ModuleLoader__.load({
               { className: 'rsi-hero' },
               h(
                 'div',
-                { className: 'rsi-hero-main' },
-                h('span', { className: 'rsi-mark' }, h(RsiGlyph, { size: 28 })),
+                { className: 'rsi-hero-top' },
                 h(
                   'div',
-                  { style: { minWidth: 0 } },
-                  h('div', { className: 'rsi-eyebrow' }, 'RECURSIVE SELF-IMPROVEMENT'),
-                  h('h1', null, 'RSI 改进'),
-                  h('p', null, '把失败证据变成可验证的 harness 改动：用实验比较变体，用机器评分与隔离审计守住结论，再经审核、备份、冒烟与回滚完成采纳。'),
+                  { className: 'rsi-hero-main' },
+                  h('span', { className: 'rsi-mark' }, h(RsiGlyph, { size: 28 })),
+                  h(
+                    'div',
+                    { style: { minWidth: 0 } },
+                    h('div', { className: 'rsi-eyebrow' }, 'RECURSIVE SELF-IMPROVEMENT'),
+                    h('h1', null, 'RSI 改进'),
+                    h('p', null, '把失败证据变成可验证的 harness 改动：用实验比较变体，用机器评分与隔离审计守住结论，再经审核、备份、冒烟与回滚完成采纳。'),
+                  ),
+                ),
+                h(
+                  'div',
+                  { className: 'rsi-badges' },
+                  h('span', { className: 'rsi-pill rsi-pill-live' }, h('i', { className: 'rsi-live-dot', 'aria-hidden': 'true' }), '运行中'),
+                  (lessons.status === 'ready' || lessons.status === 'refreshing') && lessons.totalEntries > 0
+                    ? h('span', { className: 'rsi-pill rsi-pill-count' }, lessons.totalEntries + ' 条教训')
+                    : null,
+                  h('span', { className: 'rsi-pill' }, 'dsh-rsi ' + RSI_VERSION),
                 ),
               ),
               h(
-                'div',
-                { className: 'rsi-badges' },
-                h('span', { className: 'rsi-pill rsi-pill-live' }, h('i', { className: 'rsi-live-dot', 'aria-hidden': 'true' }), '运行中'),
-                (lessons.status === 'ready' || lessons.status === 'refreshing') && lessons.totalEntries > 0
-                  ? h('span', { className: 'rsi-pill rsi-pill-count' }, lessons.totalEntries + ' 条教训')
-                  : null,
-                h('span', { className: 'rsi-pill' }, 'dsh-rsi ' + RSI_VERSION),
+                'nav',
+                { className: 'rsi-section-nav', 'aria-label': '页面分区' },
+                ...SECTION_LINKS.map((link) => h(
+                  'button',
+                  {
+                    key: link.id,
+                    type: 'button',
+                    className: 'rsi-section-link',
+                    onClick: () => scrollToRsiSection(link.id),
+                  },
+                  link.label,
+                )),
               ),
             ),
             h(
               'section',
-              { className: 'rsi-overview-embed', key: 'rsi-overview-embed', 'aria-label': 'RSI 实验总览' },
+              { className: 'rsi-overview-embed', key: 'rsi-overview-embed', id: 'rsi-overview', 'aria-label': 'RSI 实验总览' },
               h(RsiOverviewPanel, { key: 'rsi-overview-panel' }),
             ),
-            lessonsSection,
-            h(RsiOpenViking, { key: 'rsi-openviking' }),
             h(
-              'section',
-              { className: 'rsi-section' },
+              'div',
+              { className: 'rsi-data-grid' },
+              lessonsSection,
+              h(RsiOpenViking, { key: 'rsi-openviking' }),
+            ),
+            h(
+              'div',
+              { className: 'rsi-guide-grid' },
               h(
-                'div',
-                { className: 'rsi-section-head' },
-                h('h2', { className: 'rsi-section-title' }, '自改进闭环'),
-                h('span', { className: 'rsi-section-note' }, '证据驱动 · 可重复 · 可审计 · 可回滚'),
+                'section',
+                { className: 'rsi-section rsi-flow-section', id: 'rsi-cycle' },
+                h(
+                  'div',
+                  { className: 'rsi-section-head' },
+                  h('h2', { className: 'rsi-section-title' }, '自改进闭环'),
+                  h('span', { className: 'rsi-section-note' }, '证据驱动 · 可重复 · 可审计 · 可回滚'),
+                ),
+                h('div', { className: 'rsi-steps' }, stepCards),
               ),
-              h('div', { className: 'rsi-steps' }, stepCards),
+              h(
+                'section',
+                { className: 'rsi-start', id: 'rsi-start' },
+                h(
+                  'div',
+                  null,
+                  h('div', { className: 'rsi-eyebrow' }, 'QUICK START'),
+                  h('h3', null, '在对话里直接开始'),
+                  h('p', null, '经验教训这里实时读取各项目工作区的教训库；实验、证据与采纳由对话中的 rsi-* 工具执行，其余实时数据以 Agent 返回结果和当前工作区的 .rsi/ 文件为准。'),
+                ),
+                h('div', { className: 'rsi-prompts' }, prompts),
+              ),
             ),
             h(
               'section',
-              { className: 'rsi-section' },
+              { className: 'rsi-section rsi-tools-section', id: 'rsi-tools' },
               h(
                 'div',
                 { className: 'rsi-section-head' },
@@ -824,18 +896,6 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'rsi-section-note' }, '12 个全局 rsi-* 工具，由对话中的 Agent 调用'),
               ),
               h('div', { className: 'rsi-tool-groups' }, toolGroups),
-            ),
-            h(
-              'section',
-              { className: 'rsi-start' },
-              h(
-                'div',
-                null,
-                h('div', { className: 'rsi-eyebrow' }, 'QUICK START'),
-                h('h3', null, '在对话里直接开始'),
-                h('p', null, '经验教训这里实时读取各项目工作区的教训库；实验、证据与采纳由对话中的 rsi-* 工具执行，其余实时数据以 Agent 返回结果和当前工作区的 .rsi/ 文件为准。'),
-              ),
-              h('div', { className: 'rsi-prompts' }, prompts),
             ),
             h(
               'footer',
@@ -2170,7 +2230,7 @@ var React = require('react');
             { style: { flex: 1, minHeight: 0, display: 'flex', gap: 12 } },
             h(
               'div',
-              { style: { width: '38%', minWidth: 230, display: 'flex', flexDirection: 'column', minHeight: 0 } },
+              { style: { flex: '0 0 clamp(260px, 27%, 400px)', minWidth: 230, display: 'flex', flexDirection: 'column', minHeight: 0 } },
               h(
                 'div',
                 { style: { display: 'flex', gap: 4, marginBottom: 8, flexWrap: 'wrap' } },

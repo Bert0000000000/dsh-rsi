@@ -249,7 +249,7 @@ test('主页面显示教训库读取失败与空状态提示', () => {
   assert.ok(emptyText.includes('已检查 3 个项目工作区'))
 })
 
-test('主页面以 rsi-page 为独立滚动容器，长内容放在内部居中列', () => {
+test('主页面以 rsi-page 为独立滚动容器，全宽布局在宽屏分栏展示数据与指引', () => {
   const harness = createReactHarness()
   const { plugin } = loadClient(harness)
   const main = captureRegistrations(plugin).byName.get('main:rsi')
@@ -265,13 +265,36 @@ test('主页面以 rsi-page 为独立滚动容器，长内容放在内部居中�
 
   const css = textOf(style)
   assert.match(css, /\.rsi-page\{[^}]*height:100%[^}]*min-height:0[^}]*overflow-y:auto/, 'rsi-page 必须占满主面板高度并纵向滚动')
-  assert.match(css, /\.rsi-page-inner\{[^}]*max-width:1160px[^}]*margin:0 auto/, 'rsi-page-inner 负责居中内容列')
+  assert.match(css, /\.rsi-page-inner\{[^}]*width:100%;max-width:none;margin:0;padding:24px clamp\(20px,2\.4vw,38px\)/, 'rsi-page-inner 应铺满可用宽度，而不是限制在固定宽度的居中列')
   assert.match(css, /\.rsi-overview-embed\{[^}]*height:clamp\(500px,62vh,680px\)/, '内嵌总览需要固定高度，避免挤占其余改进内容')
+  assert.match(css, /\.rsi-data-grid\{[^}]*display:grid;grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, '宽屏下经验教训与 OpenViking 数据应等宽并排成两栏')
+  assert.match(css, /\.rsi-lesson-groups\{[^}]*max-height:clamp\(300px,52vh,560px\);overflow-y:auto/, '经验教训栏应限制高度并在栏内滚动，避免长列表把整页撑开')
+  assert.match(css, /\.rsi-ov-grid\{[^}]*max-height:clamp\(300px,52vh,560px\);overflow-y:auto/, 'OpenViking 记忆栏应限制高度并在栏内滚动，与左栏保持均衡')
+  assert.match(css, /\.rsi-ov-grid\{[^}]*grid-template-columns:repeat\(auto-fill,minmax\(240px,1fr\)\)/, '中等宽度的右栏应能容纳两列紧凑记忆卡片，不浪费横向空间')
+  assert.match(css, /\.rsi-guide-grid\{[^}]*display:grid;grid-template-columns:minmax\(0,1\.42fr\) minmax\(320px,\.88fr\)/, '宽屏下自改进闭环与快速开始应组成非对称分栏')
+  assert.match(css, /\.rsi-tool-groups\{[^}]*grid-template-columns:repeat\(2,minmax\(0,1fr\)\)/, '工具速查应常驻两栏')
+  assert.match(css, /@media \(max-width:1380px\)\{\.rsi-data-grid\{grid-template-columns:1fr\}\}/, '窄屏时数据栏应折叠')
+  assert.match(css, /@media \(max-width:1100px\)\{\.rsi-guide-grid\{grid-template-columns:1fr\}\}/, '窄屏时指引栏应折叠')
 
   const overview = findNode(tree, (node) => node.type === plugin.components.RsiOverviewPanel)
   assert.ok(overview, '全局实验总览应直接嵌入统一主页面')
   const embed = findNode(tree, (node) => node.props && node.props.className === 'rsi-overview-embed')
   assert.ok(embed && findNode(embed.children, (node) => node.type === plugin.components.RsiOverviewPanel), '实验总览应位于主页面内的独立展示区')
+
+  const nav = findNode(tree, (node) => node.props && node.props.className === 'rsi-section-nav')
+  assert.ok(nav, '顶部应提供全页分区导航')
+  assert.equal(nav.children.length, 6)
+  assert.ok(nav.children.every((button) => button.props.type === 'button' && typeof button.props.onClick === 'function'))
+
+  const dataGrid = findNode(tree, (node) => node.props && node.props.className === 'rsi-data-grid')
+  assert.ok(dataGrid, '经验教训与 OpenViking 应处于同一个数据网格')
+  assert.ok(findNode(dataGrid.children, (node) => node.props && node.props.className === 'rsi-section rsi-lesson-section'), '数据网格左栏应为经验教训')
+  assert.ok(findNode(dataGrid.children, (node) => node.type === plugin.components.RsiOpenViking), '数据网格右栏应为 OpenViking 记忆')
+
+  const guideGrid = findNode(tree, (node) => node.props && node.props.className === 'rsi-guide-grid')
+  assert.ok(guideGrid, '闭环说明与快速开始应处于同一个指引网格')
+  assert.ok(findNode(guideGrid.children, (node) => node.props && node.props.id === 'rsi-cycle'))
+  assert.ok(findNode(guideGrid.children, (node) => node.props && node.props.id === 'rsi-start'))
 })
 
 test('OpenViking 组件加载真实快照，展示服务、分类、记忆与任务并支持筛选和刷新', async () => {
