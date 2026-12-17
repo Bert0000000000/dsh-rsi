@@ -100,7 +100,7 @@ function captureRegistrations(plugin) {
     },
   }
   plugin.apply(ctx)
-  // 同一 name 下可以同时存在多个入口：远端「RSI 总览」与本分支「RSI 改进」共存。
+  // 所有注册都集中在同一个插件内；统一工作台只注册一个侧栏入口和一个主页面。
   const byName = new Map(registrations.map((entry) => {
     const id = entry.options.key ?? entry.options.id ?? ''
     return [entry.options.name + ':' + id, entry]
@@ -122,20 +122,19 @@ test('client 注册左侧菜单、主页面与会话面板 section，主页面�
   const { requested, registrations, byName } = captureRegistrations(plugin)
   assert.deepEqual(
     Array.from(requested),
-    ['main', 'sidebar.panellist', 'conversation.session.panel.section', 'sidebar.panellist', 'main'],
+    ['main', 'sidebar.panellist', 'conversation.session.panel.section'],
   )
-  assert.equal(registrations.length, 5, '应同时注册「RSI 改进」三项和远端「RSI 总览」两项')
+  assert.equal(registrations.length, 3, '只注册一个主页面、一个侧栏入口和会话侧栏指引')
+  assert.equal(registrations.filter((entry) => entry.options.name === 'sidebar.panellist').length, 1, '左侧栏不应再有第二个 RSI 菜单')
+  assert.equal(registrations.filter((entry) => entry.options.name === 'main').length, 1, '只保留一个 RSI 主页面')
 
   const main = byName.get('main:rsi')
   const sidebar = byName.get('sidebar.panellist:rsi')
   const section = byName.get('conversation.session.panel.section:rsi-review')
   assert.ok(main && sidebar && section)
-  const overviewSidebar = byName.get('sidebar.panellist:rsi-overview')
-  const overviewMain = byName.get('main:rsi-overview')
-  assert.ok(overviewSidebar && overviewMain, '远端「RSI 总览」入口与主页面应保留')
-  assert.equal(overviewSidebar.options.order, 1)
-  assert.equal(overviewSidebar.options.label(), 'RSI 总览')
-  assert.equal(overviewMain.options.key, 'rsi-overview')
+  assert.equal(byName.has('sidebar.panellist:rsi-overview'), false, '原「RSI 总览」侧栏入口应移除')
+  assert.equal(byName.has('main:rsi-overview'), false, '原独立「RSI 总览」主页面应移除')
+  assert.equal(typeof plugin.components.RsiOverviewPanel, 'function', '实验总览组件保留并复用到统一主页面')
 
   // 左侧菜单：图标 + 标签，id 必须与 main.key 一致，DSH 才能选中对应主页面。
   assert.equal(main.options.key, 'rsi')
@@ -252,7 +251,8 @@ test('主页面显示教训库读取失败与空状态提示', () => {
 
 test('主页面以 rsi-page 为独立滚动容器，长内容放在内部居中列', () => {
   const harness = createReactHarness()
-  const main = captureRegistrations(loadClient(harness).plugin).byName.get('main:rsi')
+  const { plugin } = loadClient(harness)
+  const main = captureRegistrations(plugin).byName.get('main:rsi')
   const tree = main.component({})
   const page = findNode(tree, (node) => node.props && node.props.className === 'rsi-page')
   const style = findNode(tree, (node) => node.type === 'style')
@@ -266,6 +266,12 @@ test('主页面以 rsi-page 为独立滚动容器，长内容放在内部居中�
   const css = textOf(style)
   assert.match(css, /\.rsi-page\{[^}]*height:100%[^}]*min-height:0[^}]*overflow-y:auto/, 'rsi-page 必须占满主面板高度并纵向滚动')
   assert.match(css, /\.rsi-page-inner\{[^}]*max-width:1160px[^}]*margin:0 auto/, 'rsi-page-inner 负责居中内容列')
+  assert.match(css, /\.rsi-overview-embed\{[^}]*height:clamp\(500px,62vh,680px\)/, '内嵌总览需要固定高度，避免挤占其余改进内容')
+
+  const overview = findNode(tree, (node) => node.type === plugin.components.RsiOverviewPanel)
+  assert.ok(overview, '全局实验总览应直接嵌入统一主页面')
+  const embed = findNode(tree, (node) => node.props && node.props.className === 'rsi-overview-embed')
+  assert.ok(embed && findNode(embed.children, (node) => node.type === plugin.components.RsiOverviewPanel), '实验总览应位于主页面内的独立展示区')
 })
 
 test('OpenViking 组件加载真实快照，展示服务、分类、记忆与任务并支持筛选和刷新', async () => {

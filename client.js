@@ -1,5 +1,5 @@
 // RSI 工具包客户端模块：
-// 1) 左侧一级菜单「RSI 改进」+ 主页面（真实经验教训、自改进闭环、12 工具速查、对话提示）
+// 1) 左侧一级菜单「RSI 改进」+ 统一主页面（全局实验总览/账本、真实经验教训、OpenViking 记忆、自改进闭环与工具速查）
 // 2) 会话侧栏「RSI 改进」审核指引 section
 // Electron 客户端没有通用 host RPC 网关，页面提供操作指引；实时数据与批准/拒绝均经对话里的 rsi-* 工具 + .rsi 文件完成。
 window.__ModuleLoader__.load({
@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const RSI_VERSION = '1.7.0'
+    const RSI_VERSION = '1.8.0'
 
     const STEPS = [
       { num: '01', title: '规划', body: '固定统一任务 T、变体与评分表；登记 repeats、budget 与父代血缘。' },
@@ -94,6 +94,7 @@ window.__ModuleLoader__.load({
 .rsi-eyebrow{margin-bottom:3px;color:var(--dsw-alias-brand-primary);font-size:10.5px;font-weight:700;letter-spacing:.16em;line-height:1.5}
 .rsi-hero h1{margin:0;font-size:26px;font-weight:700;letter-spacing:-.02em;line-height:1.25}
 .rsi-hero p{max-width:670px;margin:8px 0 0;color:var(--dsw-alias-label-secondary);font-size:13px;line-height:1.75}
+.rsi-overview-embed{height:clamp(500px,62vh,680px);margin-top:24px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);overflow:hidden}
 .rsi-badges{position:relative;z-index:1;display:flex;align-items:center;flex-wrap:wrap;gap:8px}
 .rsi-pill{display:inline-flex;align-items:center;gap:6px;height:28px;padding:0 11px;border:1px solid var(--dsw-alias-border-l1);border-radius:999px;background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:11.5px;font-weight:600;white-space:nowrap}
 .rsi-pill-live{border-color:var(--dsw-alias-state-success-primary);color:var(--dsw-alias-state-success-primary)}
@@ -795,6 +796,11 @@ window.__ModuleLoader__.load({
                 h('span', { className: 'rsi-pill' }, 'dsh-rsi ' + RSI_VERSION),
               ),
             ),
+            h(
+              'section',
+              { className: 'rsi-overview-embed', key: 'rsi-overview-embed', 'aria-label': 'RSI 实验总览' },
+              h(RsiOverviewPanel, { key: 'rsi-overview-panel' }),
+            ),
             lessonsSection,
             h(RsiOpenViking, { key: 'rsi-openviking' }),
             h(
@@ -845,8 +851,8 @@ window.__ModuleLoader__.load({
       )
     }
 
-    // 远端 main（v1.5.0）的「RSI 总览」客户端：原样保存在独立函数作用域，
-    // 与本分支的「RSI 改进」主页面、经验教训和 OpenViking 面板共存。
+    // 远端 main（v1.5.0）的实验总览客户端：独立闭包实现，作为「RSI 改进」
+    // 统一主页面的内嵌总览区渲染，不再单独注册侧栏入口或主页面。
     function createRsiOverviewClient(require) {
 var React = require('react');
       var h = React.createElement;
@@ -855,14 +861,12 @@ var React = require('react');
       var useRef = React.useRef;
       var useMemo = React.useMemo;
 
-      var PANEL_ID = 'rsi-overview';
       /* The apply context is Node-free, so the panel reaches services through
        * this closure instead of a prop the slot shell does not pass. */
       var shared = { ctx: null, boot: null, active: { sessionId: null, cwd: '' } };
       var API_PATH = '/rsi-overview/api/overview';
       var SYNC_PATH = '/rsi-overview/api/sync';
       var MAX_HINTS = 32;
-      var PANEL_ORDER = 1;
 
       /* ---------------------------------------------------------------- text */
 
@@ -2492,64 +2496,23 @@ var React = require('react');
         }
       }
 
-      /** Sidebar entry artwork: a flask, and the size/active props the shell passes. */
-      function SidebarIcon(props) {
-        var size = props && typeof props.size === 'number' ? props.size : 20;
-        var active = !!(props && props.active);
-        return h(
-          'svg',
-          {
-            width: size,
-            height: size,
-            viewBox: '0 0 24 24',
-            fill: 'none',
-            stroke: 'currentColor',
-            strokeWidth: active ? 2 : 1.7,
-            strokeLinecap: 'round',
-            strokeLinejoin: 'round',
-            'aria-hidden': 'true',
-            focusable: 'false',
-            style: { display: 'block', opacity: active ? 1 : 0.84 },
-          },
-          h('path', { d: 'M9 3h6' }),
-          h('path', { d: 'M10 3v5.1L5.9 15.9A3 3 0 0 0 8.5 20.4h7a3 3 0 0 0 2.6-4.5L14 8.1V3' }),
-          h('path', { d: 'M7.6 14.2h8.8' }),
-        );
-      }
-
       return {
-        inject: ['slots'],
-        apply: function apply(ctx) {
-          if (!ctx || !ctx.slots) return;
+        components: { RsiOverview: GuardedPanel },
+        bindContext: function bindContext(ctx) {
+          if (!ctx) return;
           shared.ctx = ctx;
           shared.boot = typeof window !== 'undefined' ? window.__DSH_BOOT__ : null;
-
-          ctx.slots.inject('sidebar.panellist', function () {
-            return ctx.slots.register(
-              {
-                name: 'sidebar.panellist',
-                id: PANEL_ID,
-                order: PANEL_ORDER,
-                label: function label() {
-                  return t('entryLabel');
-                },
-              },
-              SidebarIcon,
-            );
-          });
-
-          ctx.slots.inject('main', function () {
-            return ctx.slots.register({ name: 'main', key: PANEL_ID }, GuardedPanel);
-          });
         },
       };
     }
-    const rsiOverviewPlugin = createRsiOverviewClient(require)
+    const rsiOverviewClient = createRsiOverviewClient(require)
+    const RsiOverviewPanel = rsiOverviewClient.components.RsiOverview
 
     return {
       inject: ['slots'],
-      components: { RsiOpenViking },
+      components: { RsiOpenViking, RsiOverviewPanel },
       apply(ctx) {
+        rsiOverviewClient.bindContext(ctx)
         // 注册顺序：先 main，再 sidebar，保证点击菜单时目标主页面已经存在。
         ctx.slots.inject('main', () =>
           ctx.slots.register({ name: 'main', key: 'rsi' }, RsiMain)
@@ -2560,7 +2523,6 @@ var React = require('react');
         ctx.slots.inject('conversation.session.panel.section', () =>
           ctx.slots.register({ name: 'conversation.session.panel.section', id: 'rsi-review', order: 50, label: 'RSI 改进' }, RsiSection)
         )
-        rsiOverviewPlugin.apply(ctx)
       },
     }
   },
