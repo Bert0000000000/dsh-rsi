@@ -413,8 +413,10 @@ test('webServer 晚于 RSI 插件就绪时仍会注册教训 API，纯 CLI 则�
     },
   })
   assert.equal(tools.size, 12, 'webServer 缺失时工具仍应正常注册')
-  assert.equal(waiting.length, 2, '「RSI 改进」与远端「RSI 总览」各订阅一次 webServer')
-  for (const item of waiting) assert.deepEqual(item.names, ['webServer'])
+  const webWaiting = waiting.filter((item) => item.names.includes('webServer'))
+  assert.equal(webWaiting.length, 2, '「RSI 改进」与远端「RSI 总览」各订阅一次 webServer')
+  assert.equal(waiting.length, 3, '另外仅订阅一次 llm + agentDefaultModel 用于自动提炼')
+  for (const item of waiting) assert.ok(item.names.includes('webServer') || item.names.includes('llm'))
   assert.equal(routes.length, 0)
 
   // 模拟 DSH 启动完成：webServer 此时才提供，Cordis 会运行子插件回调。
@@ -433,7 +435,7 @@ test('webServer 晚于 RSI 插件就绪时仍会注册教训 API，纯 CLI 则�
     get(name) { return name === 'webServer' ? webServer : undefined },
     effect(fn) { return fn() },
   }
-  for (const item of waiting) item.callback(childScope)
+  for (const item of webWaiting) item.callback(childScope)
   assert.equal(registered.length, 2, 'webServer 就绪后两个前缀路由都应注册')
   for (const route of registered) {
     assert.equal(route.kind, 'prefix')
@@ -475,4 +477,44 @@ test('只读 OpenViking API 使用同源客户端校验并返回快照，失败�
   const payload = await response.json()
   assert.equal(payload.ok, false)
   assert.match(payload.error, /^读取 OpenViking 数据失败：无法连接 OpenViking/)
+})
+
+test('自动教训 API 仅接受同源 JSON 的批准/忽略/撤回/立即提炼动作', async () => {
+  const cwd = workspace()
+  fs.mkdirSync(path.join(cwd, '.rsi', 'memory'), { recursive: true })
+  let runs = 0
+  const services = {
+    workingDirectory: { get: () => cwd, defaultDirectory: cwd },
+    workspaceRegistry: { list: () => [{ id: 'w-auto', title: '自动提炼测试', path: cwd }] },
+  }
+  const ctx = { ...services, get(name) { return services[name] } }
+  const route = createRsiApiResource(ctx, { runAuto: async (target) => { runs += 1; assert.equal(target, path.resolve(cwd)); return { status: 'completed', added: 1 } }, loadOpenViking: async () => ({}) })
+  const clientHeaders = { 'x-rsi-client': '1', 'sec-fetch-site': 'same-origin', 'content-type': 'application/json' }
+  const call = (method, body, headers = clientHeaders) => route(new Request('http://placeholder/rsi/api/lessons-auto', { method, headers, body }))
+
+  let response = await route(new Request('http://placeholder/rsi/api/lessons', { headers: { 'x-rsi-client': '1', 'sec-fetch-site': 'same-origin' } }))
+  assert.equal(response.status, 200)
+  let payload = await response.json()
+  assert.equal(payload.ok, true)
+  assert.equal(payload.data.auto.length, 1)
+  assert.equal(payload.data.auto[0].id, 'w-auto')
+  assert.equal(payload.data.auto[0].available, true)
+
+  response = await call('POST', JSON.stringify({ workspaceId: 'w-auto', action: 'run' }), { 'x-rsi-client': '1', 'sec-fetch-site': 'same-origin', 'content-type': 'text/plain' })
+  assert.equal(response.status, 415)
+  response = await call('POST', JSON.stringify({ workspaceId: 'w-auto', action: 'run' }), { 'x-rsi-client': '1', 'sec-fetch-site': 'cross-site', 'content-type': 'application/json' })
+  assert.equal(response.status, 403)
+  response = await call('POST', JSON.stringify({ workspaceId: 'w-auto', action: 'run' }))
+  assert.equal(response.status, 200)
+  assert.equal(runs, 1)
+  payload = await response.json()
+  assert.equal(payload.ok, true)
+  assert.equal(payload.data.result.added, 1)
+
+  response = await call('POST', JSON.stringify({ workspaceId: 'w-auto', action: 'approve', id: 'lc-not-found' }))
+  assert.equal(response.status, 400)
+  assert.equal((await response.json()).ok, false)
+  response = await call('POST', JSON.stringify({ workspaceId: 'w-auto', action: 'delete-everything' }))
+  assert.equal(response.status, 400)
+  fs.rmSync(cwd, { recursive: true, force: true })
 })

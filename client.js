@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const RSI_VERSION = '1.9.0'
+    const RSI_VERSION = '1.10.0'
 
     const SECTION_LINKS = [
       { id: 'rsi-overview', label: '实验总览' },
@@ -161,6 +161,38 @@ window.__ModuleLoader__.load({
 .rsi-lesson-text{margin:0;color:var(--dsw-alias-label-primary);font-size:12.5px;line-height:1.8;overflow-wrap:anywhere;white-space:pre-wrap}
 .rsi-group-error{padding:16px 18px;color:var(--dsw-alias-label-secondary);font-size:12px;line-height:1.7}
 .rsi-truncated{margin:0;padding:10px 18px;border-top:1px solid var(--dsw-alias-border-l1);color:var(--dsw-alias-label-secondary);font-size:11px}
+.rsi-auto{margin-bottom:12px;border:1px solid var(--dsw-alias-border-l1);border-radius:var(--rsi-radius);background:var(--dsw-alias-bg-layer-1);overflow:hidden}
+.rsi-auto-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:8px 12px;padding:11px 15px;background:var(--dsw-alias-bg-layer-2);border-bottom:1px solid var(--dsw-alias-border-l1)}
+.rsi-auto-title{display:flex;align-items:center;flex-wrap:wrap;gap:8px;min-width:0}
+.rsi-auto-title strong{font-size:12.5px;font-weight:650}
+.rsi-auto-badge{display:inline-flex;align-items:center;height:21px;padding:0 8px;border-radius:999px;border:1px solid var(--dsw-alias-border-l1);background:var(--dsw-alias-bg-base);color:var(--dsw-alias-label-secondary);font-size:10.5px;font-weight:600;white-space:nowrap}
+.rsi-auto-badge.is-pending{border-color:var(--dsw-alias-brand-primary);color:var(--dsw-alias-brand-primary)}
+.rsi-auto-btn{display:inline-flex;align-items:center;justify-content:center;height:27px;padding:0 10px;border:1px solid var(--dsw-alias-border-l1);border-radius:7px;background:var(--dsw-alias-bg-layer-1);color:var(--dsw-alias-label-primary);font-family:inherit;font-size:11px;font-weight:600;line-height:1;cursor:pointer}
+.rsi-auto-btn:hover:not(:disabled){border-color:var(--dsw-alias-border-l2)}
+.rsi-auto-btn:disabled{opacity:.55;cursor:default}
+.rsi-auto-btn:focus-visible{outline:2px solid var(--dsw-alias-brand-primary);outline-offset:2px}
+.rsi-auto-btn.is-primary{border-color:var(--dsw-alias-brand-primary);background:var(--dsw-alias-brand-primary);color:var(--dsw-alias-on-brand,#fff)}
+.rsi-auto-btn.is-danger{color:var(--dsw-alias-state-error-primary)}
+.rsi-auto-body{padding:12px 15px;display:flex;flex-direction:column;gap:10px}
+.rsi-auto-help{margin:0;color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:1.65}
+.rsi-auto-group{display:flex;flex-direction:column;gap:8px;padding-top:10px;border-top:1px solid var(--dsw-alias-border-l1)}
+.rsi-auto-group:first-child{padding-top:0;border-top:0}
+.rsi-auto-group-head{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px 10px}
+.rsi-auto-group-name{font-size:11.5px;font-weight:650;color:var(--dsw-alias-label-primary);min-width:0;overflow-wrap:anywhere}
+.rsi-auto-group-actions{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rsi-auto-meta{color:var(--dsw-alias-label-secondary);font-size:10.5px;line-height:1.6;overflow-wrap:anywhere}
+.rsi-auto-error{margin:0;padding:8px 10px;border:1px solid var(--dsw-alias-state-error-primary);border-radius:8px;color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:1.6;overflow-wrap:anywhere}
+.rsi-candidate{display:flex;flex-direction:column;gap:6px;padding:11px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;background:var(--dsw-alias-bg-base);min-width:0}
+.rsi-candidate.is-approved{border-color:var(--dsw-alias-state-success-primary)}
+.rsi-candidate-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:6px 10px}
+.rsi-candidate-title{font-size:12px;font-weight:650;line-height:1.55;color:var(--dsw-alias-label-primary);min-width:0;overflow-wrap:anywhere}
+.rsi-candidate-actions{display:flex;align-items:center;gap:6px;flex:none}
+.rsi-candidate p{margin:0;font-size:11.5px;line-height:1.7;color:var(--dsw-alias-label-secondary);overflow-wrap:anywhere}
+.rsi-candidate p b{color:var(--dsw-alias-label-primary);font-weight:600}
+.rsi-candidate details{margin-top:2px}
+.rsi-candidate summary{cursor:pointer;color:var(--dsw-alias-label-secondary);font-size:10.5px;line-height:1.7}
+.rsi-candidate-evidence{display:flex;flex-direction:column;gap:5px;margin-top:5px;padding:8px 9px;border-radius:6px;background:var(--dsw-alias-bg-layer-2);color:var(--dsw-alias-label-secondary);font-family:ui-monospace,SFMono-Regular,Consolas,"Liberation Mono",monospace;font-size:10px;line-height:1.6;overflow-wrap:anywhere}
+.rsi-auto-empty{margin:0;color:var(--dsw-alias-label-secondary);font-size:11.5px;line-height:1.65}
 .rsi-section-title{margin:0;font-size:14px;font-weight:650}
 .rsi-section-note{color:var(--dsw-alias-label-secondary);font-size:11.5px}
 .rsi-steps{display:grid;grid-template-columns:repeat(auto-fit,minmax(215px,1fr));gap:12px}
@@ -341,7 +373,7 @@ window.__ModuleLoader__.load({
         + ' ' + pad(date.getHours()) + ':' + pad(date.getMinutes())
     }
 
-    function RsiLessons({ state, onRefresh }) {
+    function RsiLessons({ state, onRefresh, onAutoAction }) {
       const status = state?.status || 'loading'
       const groups = Array.isArray(state?.groups) ? state.groups : []
       const busy = status === 'loading' || status === 'refreshing'
@@ -467,7 +499,113 @@ window.__ModuleLoader__.load({
             ),
           ),
         ),
+        h(RsiAutoLessons, { key: 'rsi-auto', groups: state?.auto || [], onAction: onAutoAction }),
         body,
+      )
+    }
+
+    function RsiAutoLessons({ groups, onAction }) {
+      const list = Array.isArray(groups) ? groups : []
+      const [busy, setBusy] = React.useState('')
+      const [error, setError] = React.useState('')
+      const act = async (key, payload) => {
+        if (typeof onAction !== 'function' || busy) return
+        setBusy(key)
+        setError('')
+        try { await onAction(payload) } catch (err) { setError(err && err.message ? err.message : String(err)) } finally { setBusy('') }
+      }
+      const rows = list.map((group) => {
+        const pending = (group.candidates || []).filter((c) => c.status === 'pending')
+        const approved = (group.candidates || []).filter((c) => c.status === 'approved')
+        const counts = group.counts || {}
+        const runKey = 'run:' + group.id
+        const visible = [...pending, ...approved]
+        return h(
+          'div',
+          { className: 'rsi-auto-group', key: String(group.id || group.path) },
+          h(
+            'div',
+            { className: 'rsi-auto-group-head' },
+            h('span', { className: 'rsi-auto-group-name', title: group.path || '' }, group.title || '未命名工作区'),
+            h(
+              'div',
+              { className: 'rsi-auto-group-actions' },
+              h('span', { className: 'rsi-auto-badge ' + (pending.length ? 'is-pending' : '') }, pending.length + ' 条待确认'),
+              h('span', { className: 'rsi-auto-badge' }, (counts.approved || 0) + ' 条已入库'),
+              onAction
+                ? h('button', {
+                    type: 'button',
+                    className: 'rsi-auto-btn',
+                    disabled: Boolean(busy),
+                    'aria-label': '立即提炼 ' + (group.title || '工作区'),
+                    onClick: () => act(runKey, { workspaceId: group.id, action: 'run' }),
+                  }, busy === runKey ? '提炼中…' : '立即提炼')
+                : null,
+            ),
+          ),
+          !group.available && group.error
+            ? h('p', { className: 'rsi-auto-error', role: 'alert' }, group.error)
+            : null,
+          group.available
+            ? h('p', { className: 'rsi-auto-meta' },
+                group.lastSuccessAt ? '最近提炼：' + formatLessonTime(group.lastSuccessAt) : '尚未提炼',
+                group.lastError ? ' · 最近错误：' + group.lastError : '')
+            : null,
+          visible.length
+            ? visible.map((c) => {
+                const working = busy === 'candidate:' + group.id + ':' + c.id
+                const click = (action) => act('candidate:' + group.id + ':' + c.id, { workspaceId: group.id, action, id: c.id })
+                return h(
+                  'article',
+                  { className: 'rsi-candidate ' + (c.status === 'approved' ? 'is-approved' : ''), key: c.id },
+                  h(
+                    'div',
+                    { className: 'rsi-candidate-head' },
+                    h('span', { className: 'rsi-candidate-title' }, c.title),
+                    h(
+                      'div',
+                      { className: 'rsi-candidate-actions' },
+                      h('span', { className: 'rsi-auto-badge ' + (c.status === 'pending' ? 'is-pending' : '') }, c.status === 'approved' ? '已入库' : '待确认'),
+                      c.status === 'pending'
+                        ? h(React.Fragment, null,
+                            h('button', { type: 'button', className: 'rsi-auto-btn is-primary', disabled: Boolean(busy), onClick: () => click('approve') }, working ? '处理中…' : '确认入库'),
+                            h('button', { type: 'button', className: 'rsi-auto-btn is-danger', disabled: Boolean(busy), onClick: () => click('reject') }, '忽略'))
+                        : h('button', { type: 'button', className: 'rsi-auto-btn', disabled: Boolean(busy), onClick: () => click('undo') }, working ? '处理中…' : '撤回'),
+                    ),
+                  ),
+                  h('p', null, h('b', null, '触发条件：'), c.trigger || '—'),
+                  h('p', null, h('b', null, '建议动作：'), c.action || '—'),
+                  h('p', null, h('b', null, '原因：'), c.reason || '—'),
+                  h('p', { className: 'rsi-auto-meta' }, '模型自评置信度 ' + Math.round((Number(c.confidence) || 0) * 100) + '%（不是验证结论）'
+                    + (c.tag ? ' · 标签 ' + c.tag : '')),
+                  Array.isArray(c.evidence) && c.evidence.length
+                    ? h('details', null,
+                        h('summary', null, '查看 ' + c.evidence.length + ' 条证据引用'),
+                        h('div', { className: 'rsi-candidate-evidence' }, c.evidence.map((ev) => h('div', { key: ev.id }, '[' + ev.id + '] ' + ev.source + (ev.tool ? '/' + ev.tool : '') + (ev.ts ? ' · ' + ev.ts : '') + ' — ' + (ev.excerpt || '')))))
+                    : null,
+                )
+              })
+            : group.available ? h('p', { className: 'rsi-auto-empty' }, '暂无待确认或已入库的自动候选。新的失败证据达到阈值后会在回合结束自动提炼，也可以点「立即提炼」。') : null,
+        )
+      })
+      return h(
+        'div',
+        { className: 'rsi-auto', id: 'rsi-auto-lessons', 'aria-label': '自动教训提炼' },
+        h(
+          'div',
+          { className: 'rsi-auto-head' },
+          h('div', { className: 'rsi-auto-title' },
+            h('strong', null, '自动教训提炼'),
+            h('span', { className: 'rsi-auto-badge' }, '待确认后才写入教训库'),
+            h('span', { className: 'rsi-auto-badge' }, '由当前默认模型提炼')),
+        ),
+        h(
+          'div',
+          { className: 'rsi-auto-body' },
+          h('p', { className: 'rsi-auto-help' }, '从新的失败证据中自动提炼候选教训，不代表已验证结论；确认后才会追加到下方经验教训，忽略或撤回不会改动 harness 文件。'),
+          error ? h('p', { className: 'rsi-auto-error', role: 'alert' }, error) : null,
+          rows.length ? rows : h('p', { className: 'rsi-auto-empty' }, '还没有登记工作区产生自动候选。新的失败证据达到阈值后会在回合结束自动提炼。'),
+        ),
       )
     }
 
@@ -703,6 +841,7 @@ window.__ModuleLoader__.load({
       const [lessons, setLessons] = React.useState(() => ({
         status: 'loading',
         groups: [],
+        auto: [],
         totalEntries: 0,
         scannedWorkspaces: 0,
         generatedAt: '',
@@ -736,6 +875,7 @@ window.__ModuleLoader__.load({
           setLessons({
             status: 'ready',
             groups,
+            auto: Array.isArray(data.auto) ? data.auto : [],
             totalEntries: Number.isFinite(Number(data.totalEntries))
               ? Number(data.totalEntries)
               : groups.reduce((sum, group) => sum + (Number(group.count) || 0), 0),
@@ -760,7 +900,21 @@ window.__ModuleLoader__.load({
       const onRefreshLessons = () => {
         if (!lessonsBusy) loadLessons(true)
       }
-      const lessonsSection = RsiLessons({ state: lessons, onRefresh: onRefreshLessons })
+      const onAutoAction = React.useCallback(async (payload) => {
+        const response = await fetch('/rsi/api/lessons-auto', {
+          method: 'POST',
+          credentials: 'same-origin',
+          cache: 'no-store',
+          headers: { accept: 'application/json', 'content-type': 'application/json', 'x-rsi-client': '1' },
+          body: JSON.stringify(payload || {}),
+        })
+        let result = null
+        try { result = await response.json() } catch { result = null }
+        if (!response.ok || !result || result.ok !== true) throw new Error((result && result.error) || ('HTTP ' + response.status))
+        await loadLessons(true)
+        return result.data
+      }, [loadLessons])
+      const lessonsSection = RsiLessons({ state: lessons, onRefresh: onRefreshLessons, onAutoAction })
 
       const stepCards = STEPS.map((step) => h(
         'article',
@@ -2570,7 +2724,7 @@ var React = require('react');
 
     return {
       inject: ['slots'],
-      components: { RsiOpenViking, RsiOverviewPanel },
+    components: { RsiOpenViking, RsiOverviewPanel, RsiAutoLessons },
       apply(ctx) {
         rsiOverviewClient.bindContext(ctx)
         // 注册顺序：先 main，再 sidebar，保证点击菜单时目标主页面已经存在。

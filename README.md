@@ -62,6 +62,12 @@ session/event（差评 message-put）┘        │
 - 反思卡与巡检摘要只做提示与证据摘要，不自动改任何 harness 文件；采纳必须经过 `rsi-review approve` + `rsi-adopt`。
 - 本版的面板是只读总览 + 账本，不含实时审核/采纳按钮；审核与采纳仍在对话里用 `rsi-review` / `rsi-adopt` 完成。
 
+## 自动教训提炼（1.10.0）
+
+除了上面的确定性反思，RSI 现在可以像记忆插件一样用大模型自动「总结经验」：每当 RSI 宿主就绪、以及每个回合结束，会扫描已登记工作区的 `.rsi/evidence/*.jsonl`；同一工作区新增至少 3 条未消化失败证据、距上次尝试至少 5 分钟（或手动点「立即提炼」）时，用 DSH 当前默认模型做一次独立短调用，输出若干条**待确认候选教训**（标题、标签、触发条件、建议动作、原因、自评置信度和证据引用）。
+
+自动提炼与记忆插件的区别是保留验证门禁：模型输出会校验引用必须是本批真实证据、置信度达到门槛、已脱敏并去重；候选写入 `.rsi/state/lessons-auto.json`，**不会直接修改教训库或 harness**。在「RSI 改进 → 经验教训」顶部的「自动教训提炼」面板中，用户可以查看每个工作区的候选与证据，点「确认入库」后才会追加受管条目 `## <时间> · auto-<tag>` 到 `.rsi/memory/harness-lessons.md`；「忽略」仅标记候选，已入库的自动条目可「撤回」（只删除仍与状态一致的自动受管块）。模型自评置信度不是验证结论；`rsi-adopt` 的机器评分、冒烟与回滚仍是 harness 改动的唯一采纳门禁。模型超时或输出不合法时保留待处理证据、记录脱敏错误，冷却后自动重试；可传入 `lessonsAuto.enabled: false` 关闭。独立调用可能产生模型 Token 消耗；若当前没有默认模型，会记录错误而不会写入候选。
+
 ## 全局总览与跨工作区经验账本
 
 安装后左侧栏只有一个「RSI 改进」入口：主页面顶部的「实验总览」读取所有已注册工作区的 `.rsi`，合并实验、证据、教训与提案，可按工作区筛选并点开记录查看详情；下方继续展示实时经验教训、OpenViking 记忆与工具速查。该总览只读，不会修改 harness。
@@ -105,7 +111,7 @@ session/event（差评 message-put）┘        │
 node --test "test/*.test.mjs"
 ```
 
-- `test/integration.test.mjs` 用 fake ctx 注册全部 12 工具，覆盖 plan→重复→collect、compare+judge、预算/非法 edits 拒绝、archive/restore、audit、adopt 冒烟回滚与门禁、证据脱敏与 `feedback/message-put` 差评采集，以及只读教训 API 的登记工作区过滤与同源校验、OpenViking 只读接口、webServer 晚于 RSI 就绪时的延迟注册和纯 CLI 场景。
+- `test/integration.test.mjs` 用 fake ctx 注册全部 12 工具，覆盖 plan→重复→collect、compare+judge、预算/非法 edits 拒绝、archive/restore、audit、adopt 冒烟回滚与门禁、证据脱敏与 `feedback/message-put` 差评采集，以及只读教训 API 的登记工作区过滤与同源校验、OpenViking 只读接口、自动教训 API 的同源 JSON 校验与动作分发、webServer 晚于 RSI 就绪时的延迟注册和纯 CLI 场景；`test/lessons-auto.test.mjs` 覆盖阈值/冷却/模型失败重试、引用与置信度校验、仅待确认不直写、批准入库与撤回。
 - `test/overview.test.mjs` 覆盖跨工作区聚合：合并 evidence/lessons、给条目打 workspace 标签、排除没有 `.rsi` 的候选；`test/overview-server.test.mjs` 覆盖 Host 路由注册：prefix/path/auth，以及空 ctx 的安全跳过；`test/auto-sync.test.mjs` 覆盖 `rsi-lesson` 成功后自动合并到跨工作区账本。
 - `test/openviking.test.mjs` 覆盖只读快照聚合、凭证不泄露与请求失败降级；`test/client.test.mjs` 校验只注册一个侧栏入口与一个主页面、全局总览嵌入主页面且旧独立入口已移除、主页面版本、12 工具速查、真实教训加载/刷新/失败/空状态、OpenViking 面板加载/筛选/刷新/失败状态和独立滚动容器布局。
 - 代码按职责拆在 `lib/`：`fsx`（文件与哈希、原子写）、`schema`（参数编译）、`text`、`redact`、`regex-safe`、`rubric`（评分与聚合）、`compose`（组件合成）、`compare`（目录 diff）、`runs`（run 目录与索引）、`audit`（写隔离扫描）、`overview`（跨工作区聚合与账本）、`overview-server`（总览 Host 路由）、`openviking`（只读快照聚合）。不引入任何 npm 依赖。
@@ -113,7 +119,7 @@ node --test "test/*.test.mjs"
 ## 约束
 
 - 所有工具都要求显式传 `cwd`（工作区绝对路径）；文件写入通过路径前缀 + realpath 校验限制在 cwd 内。
-- `.rsi` 目录位置固定（不可通过插件 config 配置，本版本未导出 Config）。
+- `.rsi` 目录位置固定（不可通过插件 config 配置，本版本未导出 Config）；自动提炼可通过传给插件 `apply` 的 `lessonsAuto` 配置覆盖默认阈值/开关。
 - `rsi-propose` / `rsi-adopt` 红线：证据为空时拒绝；workspace 模式只允许写 AGENTS.md、`.agents/**/SKILL.md`、`.rsi/` 下非 bundles|evidence|state|proposals|backups 的路径；路径含 `..`、绝对路径或经符号链接逃逸一律拒绝。
 - 工具 `parameters` 在 `apply()` 内统一走 `compileParameters` 编译：作者侧 DSL（属性级 `required: true`）必须转成模型端合法 JSON Schema，否则非 PTC 模式下整批工具定义会被 provider 拒绝。
 
@@ -166,6 +172,7 @@ Harness² 的方法、社区 `dsh-harness2` 在 DSH 里的调用链、成本与�
 
 ## 版本
 
+- 1.10.0：新增基于当前默认模型与真实失败证据的自动教训提炼器；自动提炼只生成待确认候选，支持在 RSI 页面确认入库、忽略、撤回与立即提炼，保留证据引用、脱敏、阈值/冷却与模型失败重试；补自动提炼单测与同源动作 API 测试，版本号 1.10.0。
 - 1.9.0：全宽重设计「RSI 改进」主页面，去掉 `1160px` 居中内容列；顶部增加分区快捷按钮与通栏底板，实验总览保留固定高度但收窄列表列上限，把加宽的横向空间让给详情；经验教训与 OpenViking 记忆等宽并排为数据双栏，各自限制高度并在栏内滚动，记忆卡片采用 `240px` 最小宽度以在中宽桌面保持两列，自改进闭环与快速开始并排为非对称指引双栏，工具速查固定双栏；在 1380px / 1100px / 900px / 760px 断点折叠，保持所有原有功能和独立滚动；补全宽 CSS、分栏结构、受限滚动与导航回归测试，版本号 1.9.0。
 - 1.8.0：合并两个冗余侧栏菜单：移除独立「RSI 总览」注册，将其实验总览与账本嵌入唯一入口「RSI 改进」主页面，保留全局总览的筛选/详情/同步、实时经验教训、OpenViking 只读面板和会话侧栏；补单入口与嵌入布局回归测试。
 - 1.7.0：合并远端 v1.5.0 的「RSI 总览」与跨工作区经验账本，同时保留本分支的「RSI 改进」主页面、实时经验教训和只读 OpenViking 面板；两个侧栏入口和两项只读 API 可同时使用。OpenViking 面板新增 `lib/openviking.js` 聚合本机服务健康/就绪检查、个人记忆目录分类与摘要、最近抽取任务计数；新增同源只读接口 `GET /rsi/api/openviking`，凭证由服务端从 `OPENVIKING_URL`/`OPENVIKING_API_KEY` 或 `~/.openviking/ovcli.conf` 解析且永不下发到客户端；网络失败返回可解释的 503，任务接口异常时记忆面板仍可用；补接口安全、配置解析、降级与客户端加载/筛选/刷新/错误状态测试。

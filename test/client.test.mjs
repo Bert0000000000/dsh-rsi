@@ -191,6 +191,15 @@ test('主页面从只读接口加载真实教训，渲染条目并支持刷新',
           ],
         },
       ],
+      auto: [{
+        id: 'w-rsi', title: 'DSH-RSI', path: 'D:\\Projects\\DSH-RSI', available: true,
+        counts: { pending: 1, approved: 0, rejected: 0, withdrawn: 0, total: 1 },
+        candidates: [{
+          id: 'lc-demo', status: 'pending', title: '调用前核对工具 schema', tag: 'schema', confidence: 0.78,
+          trigger: '参数多次被拒', action: '读取 schema 后重试', reason: '同字段重复失败',
+          evidence: [{ id: 'ev-demo', source: 'tool', tool: 'demo', ts: '2026-12-21T02:00:00Z', excerpt: '参数缺失示例' }],
+        }],
+      }],
     },
   }
   const calls = []
@@ -229,6 +238,17 @@ test('主页面从只读接口加载真实教训，渲染条目并支持刷新',
   refresh.props.onClick()
   await waitFor(() => calls.length === 2 && harness.getState().status === 'ready', '刷新完成')
   assert.equal(calls[1].url, '/rsi/api/lessons')
+
+  const autoPlugin = loadClient(createReactHarness()).plugin
+  const autoView = autoPlugin.components.RsiAutoLessons({ groups: payload.data.auto, onAction: async () => {} })
+  const autoText = textOf(autoView)
+  assert.ok(autoText.includes('自动教训提炼'))
+  assert.ok(autoText.includes('调用前核对工具 schema'), '自动候选应展示标题')
+  assert.ok(autoText.includes('1 条待确认'))
+  assert.ok(autoText.includes('读取 schema 后重试'), '自动候选应展示建议动作')
+  assert.ok(autoText.includes('模型自评置信度 78%'), '置信度必须标明只是模型自评')
+  assert.ok(findNode(autoView, (node) => node.type === 'button' && node.props['aria-label'] === '立即提炼 DSH-RSI'), '应提供按工作区立即提炼的按钮')
+  assert.ok(findNode(autoView, (node) => node.type === 'button' && textOf(node).includes('确认入库')), '待确认候选应提供确认按钮')
 })
 
 test('主页面显示教训库读取失败与空状态提示', () => {

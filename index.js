@@ -12,6 +12,7 @@ import { scanWrites } from './lib/audit.js'
 import { syncGlobalLedger } from './lib/overview.js'
 import { registerOverview } from './lib/overview-server.js'
 import { fetchOpenVikingSnapshot } from './lib/openviking.js'
+import { normalizeAutoConfig, runAutoLessons, autoSummary, pendingEvidence, evidenceId, decideCandidate, undoApprovedCandidate, loadAutoState } from './lib/lessons-auto.js'
 
 const name = 'rsi-toolkit'
 const inject = ['tools', 'sessions', 'workingDirectory']
@@ -1792,6 +1793,7 @@ function maybeDigest(cwd) {
 const RSI_API_PREFIX = '/rsi/api'
 const RSI_LESSONS_PATH = RSI_API_PREFIX + '/lessons'
 const RSI_OPENVIKING_PATH = RSI_API_PREFIX + '/openviking'
+const RSI_LESSONS_AUTO_PATH = RSI_API_PREFIX + '/lessons-auto'
 const RSI_LESSON_LIMIT = 200
 const RSI_LESSON_MAX_BYTES = 2 * 1024 * 1024
 
@@ -1913,9 +1915,47 @@ function listWorkspaceLessonGroups(ctx) {
   }
 }
 
+function registeredRsiWorkspaces(ctx) {
+  const registry = typeof ctx?.get === 'function' ? ctx.get('workspaceRegistry') : undefined
+  let listed = []
+  if (registry && typeof registry.list === 'function') {
+    try { const value = registry.list(); if (Array.isArray(value)) listed = value } catch { listed = [] }
+  } else if (ctx?.workingDirectory && typeof ctx.workingDirectory.defaultDirectory === 'string') {
+    listed = [{ id: 'default', title: path.basename(ctx.workingDirectory.defaultDirectory), path: ctx.workingDirectory.defaultDirectory }]
+  }
+  const seen = new Set()
+  const out = []
+  for (const workspace of listed) {
+    const raw = String(workspace?.path ?? '').trim()
+    if (!raw) continue
+    const cwd = path.resolve(raw)
+    const key = process.platform === 'win32' ? cwd.toLowerCase() : cwd
+    if (seen.has(key)) continue
+    seen.add(key)
+    out.push({ id: String(workspace?.id ?? cwd), title: String(workspace?.title || path.basename(cwd) || cwd), path: cwd })
+  }
+  return out
+}
+
+function listWorkspaceAutoGroups(ctx) {
+  return registeredRsiWorkspaces(ctx)
+    .filter((workspace) => pathExists(path.join(workspace.path, '.rsi')))
+    .map((workspace) => ({ ...workspace, ...autoSummary(workspace.path) }))
+}
+
+function findAutoGroup(ctx, workspaceId) {
+  const group = listWorkspaceAutoGroups(ctx).find((item) => item.id === String(workspaceId || '')) || null
+  if (!group) throw new Error('未找到已登记且含 .rsi 的工作区：' + String(workspaceId || ''))
+  return group
+}
+
+function autoApiError(error) {
+  return rsiApiJson(400, { ok: false, error: error instanceof Error ? error.message : String(error) })
+}
+
 function createRsiApiResource(ctx, options = {}) {
   return async (request) => {
-    if (!request || (request.method !== 'GET' && request.method !== 'HEAD')) {
+    if (!request || !['GET', 'HEAD', 'POST'].includes(request.method)) {
       return rsiApiJson(405, { ok: false, error: 'method not allowed' })
     }
     if (!isRsiClientRequest(request)) return rsiApiJson(403, { ok: false, error: 'forbidden' })
@@ -1926,6 +1966,36 @@ function createRsiApiResource(ctx, options = {}) {
       return rsiApiJson(400, { ok: false, error: 'bad request' })
     }
     const pathname = url.pathname.replace(/\/+$/, '') || '/'
+    if (pathname === RSI_LESSONS_AUTO_PATH && request.method === 'POST') {
+      const contentType = String(request.headers.get('content-type') || '').toLowerCase()
+      if (!contentType.startsWith('application/json')) return rsiApiJson(415, { ok: false, error: 'content-type must be application/json' })
+      let body
+      try {
+        const raw = await request.text()
+        if (Buffer.byteLength(raw, 'utf8') > 16 * 1024) throw new Error('请求体超过 16 KB')
+        body = JSON.parse(raw)
+        if (!body || typeof body !== 'object' || Array.isArray(body)) throw new Error('请求体必须是 JSON 对象')
+      } catch (error) { return autoApiError(error) }
+      const action = String(body.action || '')
+      try {
+        const group = findAutoGroup(ctx, body.workspaceId)
+        if (action === 'approve' || action === 'reject') {
+          const candidate = decideCandidate(group.path, body.id, action, { note: body.note || '' })
+          return rsiApiJson(200, { ok: true, data: { candidate, auto: autoSummary(group.path) } })
+        }
+        if (action === 'undo') {
+          const candidate = undoApprovedCandidate(group.path, body.id)
+          return rsiApiJson(200, { ok: true, data: { candidate, auto: autoSummary(group.path) } })
+        }
+        if (action === 'run') {
+          if (typeof options.runAuto !== 'function') return rsiApiJson(503, { ok: false, error: '自动教训提炼暂不可用：LLM 服务尚未就绪' })
+          const result = await options.runAuto(group.path)
+          return rsiApiJson(200, { ok: true, data: { result, auto: autoSummary(group.path) } })
+        }
+        return rsiApiJson(400, { ok: false, error: '未知 action：' + action })
+      } catch (error) { return autoApiError(error) }
+    }
+    if (request.method !== 'GET' && request.method !== 'HEAD') return rsiApiJson(405, { ok: false, error: 'method not allowed' })
     if (pathname !== RSI_LESSONS_PATH && pathname !== RSI_OPENVIKING_PATH) return rsiApiJson(404, { ok: false, error: 'not found' })
     if (pathname === RSI_OPENVIKING_PATH) {
       try {
@@ -1944,6 +2014,12 @@ function createRsiApiResource(ctx, options = {}) {
         data.workspaceCount = data.workspaces.length
         data.totalEntries = data.workspaces.reduce((sum, item) => sum + (Number(item.count) || 0), 0)
       }
+      data.auto = listWorkspaceAutoGroups(ctx)
+      if (workspaceId) data.auto = data.auto.filter((item) => item.id === workspaceId)
+      data.autoCounts = data.auto.reduce((sum, item) => {
+        for (const key of ['pending', 'approved', 'rejected', 'withdrawn']) sum[key] += Number(item.counts?.[key]) || 0
+        return sum
+      }, { pending: 0, approved: 0, rejected: 0, withdrawn: 0 })
       return rsiApiJson(200, { ok: true, data })
     } catch (error) {
       return rsiApiJson(500, { ok: false, error: '读取教训库失败：' + (error instanceof Error ? error.message : String(error)) })
@@ -1951,7 +2027,58 @@ function createRsiApiResource(ctx, options = {}) {
   }
 }
 
-export function apply(ctx) {
+export function apply(ctx, pluginConfig = {}) {
+  const autoConfig = normalizeAutoConfig(pluginConfig?.lessonsAuto)
+  let lessonRuntime = null
+  let autoRunner = null
+  const autoInFlight = new Map()
+  const makeModelCaller = (runtime) => async ({ system, user, config }) => {
+    const selection = runtime.defaultModel && typeof runtime.defaultModel.currentSelection === 'function'
+      ? runtime.defaultModel.currentSelection() : {}
+    const provider = config.provider || String(selection?.provider || '')
+    const model = config.model || String(selection?.model || '')
+    if (!provider || !model) throw new Error('没有可用的默认模型，请在 RSI 自动提炼配置中指定 provider 与 model')
+    const controller = new AbortController()
+    const timer = setTimeout(() => controller.abort(), config.timeoutMs)
+    let text = ''
+    try {
+      for await (const chunk of runtime.llm.stream({
+        provider, model, system,
+        messages: [{ role: 'user', content: [{ type: 'text', text: user }] }],
+        maxTokens: config.maxTokens,
+        temperature: config.temperature,
+        signal: controller.signal,
+      })) {
+        if (chunk.type === 'text-delta') text += String(chunk.text || '')
+        else if (chunk.type === 'finish') {
+          const kind = chunk.reason?.kind
+          if (kind === 'error') throw new Error(chunk.reason?.failure?.message || '模型请求失败')
+          if (kind === 'aborted') throw new Error('模型请求被中止或超时')
+        }
+      }
+    } finally { clearTimeout(timer) }
+    return text
+  }
+  const runForCwd = async (cwd, { force = false } = {}) => {
+    if (!autoConfig.enabled) return { status: 'disabled' }
+    if (!lessonRuntime) throw new Error('LLM 服务尚未就绪，暂时不能自动提炼')
+    if (autoInFlight.has(cwd)) return { status: 'busy' }
+    const task = runAutoLessons(cwd, {
+      config: autoConfig,
+      evidence: evidenceRecords(cwd),
+      force,
+      callModel: makeModelCaller(lessonRuntime),
+      provider: autoConfig.provider || (lessonRuntime.defaultModel?.currentSelection?.().provider ?? ''),
+      model: autoConfig.model || (lessonRuntime.defaultModel?.currentSelection?.().model ?? ''),
+    })
+    autoInFlight.set(cwd, task)
+    try { return await task } finally { autoInFlight.delete(cwd) }
+  }
+  autoRunner = (cwd) => runForCwd(cwd, { force: true })
+  const maybeAutoLessons = (cwd) => {
+    if (!cwd || !lessonRuntime || !autoConfig.enabled) return
+    runForCwd(cwd, { force: false }).catch(() => {})
+  }
   // parameters 必须是编译后的 JSON Schema，否则非 PTC 模式下整批工具定义会被 provider 拒绝。
   const register = (makeTool) => {
     const tool = makeTool()
@@ -1978,8 +2105,31 @@ export function apply(ctx) {
     ctx.inject(['webServer'], (scope) => {
       const web = typeof scope.get === 'function' ? scope.get('webServer') : undefined
       if (!web || typeof web.register !== 'function' || typeof scope.effect !== 'function') return
-      const resource = createRsiApiResource(ctx)
+      const resource = createRsiApiResource(ctx, { runAuto: autoRunner })
       scope.effect(() => web.register({ kind: 'prefix', path: RSI_API_PREFIX, resource, auth: 'required' }))
+    })
+  }
+
+  // 默认模型来自 DSH 当前选择；自动提炼是独立的一次性短调用，不写入用户会话消息。
+  if (typeof ctx.inject === 'function') {
+    ctx.inject(['llm', 'agentDefaultModel'], (scope) => {
+      const llm = typeof scope.get === 'function' ? scope.get('llm') : undefined
+      const defaultModel = typeof scope.get === 'function' ? scope.get('agentDefaultModel') : undefined
+      if (!llm || typeof llm.stream !== 'function') return
+      const runtime = { llm, defaultModel }
+      lessonRuntime = runtime
+      if (typeof scope.effect === 'function') {
+        scope.effect(() => () => { if (lessonRuntime === runtime) lessonRuntime = null })
+      }
+      if (autoConfig.enabled) {
+        const timer = setTimeout(() => {
+          for (const workspace of registeredRsiWorkspaces(ctx)) {
+            if (pathExists(path.join(workspace.path, '.rsi'))) maybeAutoLessons(workspace.path)
+          }
+        }, 1500)
+        if (typeof timer.unref === 'function') timer.unref()
+        if (typeof scope.effect === 'function') scope.effect(() => () => clearTimeout(timer))
+      }
     })
   }
 
@@ -2040,7 +2190,11 @@ export function apply(ctx) {
     }
     if (event.type !== 'turn/end') return
     const sessionId = sessionIdOf(session)
-    if (sessionId) maybeReflect(ctx, sessionId)
+    if (sessionId) {
+      maybeReflect(ctx, sessionId)
+      const cwd = evidenceCwd(ctx, sessionId)
+      if (cwd) maybeAutoLessons(cwd)
+    }
   })
 
   // 全局总览 + 跨工作区经验账本的只读 HTTP 路由。
