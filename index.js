@@ -1826,8 +1826,44 @@ function isRsiClientRequest(request) {
   return true
 }
 
-function workspaceLessonSnapshot(workspace) {
-  const cwd = path.resolve(String(workspace?.path ?? ''))
+/**
+ * Resolve a workspace's main directory across DSH releases.
+ *
+ * DSH 0.3 exposed `workspace.path`. DSH 0.4 keeps the directory in the
+ * workspace's default Environment and exposes it through
+ * `registry.environments.mainDirectory(defaultEnvironmentId)`. Keep the
+ * legacy field first so old hosts and callers with test fixtures still work.
+ */
+function workspaceDirectory(registry, workspace) {
+  const direct = String(workspace?.path ?? workspace?.directory ?? workspace?.cwd ?? '').trim()
+  if (direct) return direct
+  const environmentId = workspace?.defaultEnvironmentId ?? workspace?.environmentId
+  if (!environmentId) return ''
+  try {
+    const environments = registry?.environments
+    if (environments && typeof environments.mainDirectory === 'function') {
+      const resolved = String(environments.mainDirectory(environmentId) ?? '').trim()
+      if (resolved) return resolved
+    }
+  } catch {
+    /* a removed or unavailable environment contributes no directory */
+  }
+  try {
+    if (Array.isArray(workspace?.resources)) {
+      for (const resource of workspace.resources) {
+        if (resource?.kind === 'dir' && typeof resource.path === 'string' && resource.path.trim()) return resource.path.trim()
+      }
+    }
+  } catch {
+    /* malformed environment metadata is ignored */
+  }
+  return ''
+}
+
+function workspaceLessonSnapshot(workspace, directory) {
+  const rawDirectory = String(directory ?? workspace?.path ?? '').trim()
+  if (!rawDirectory) return null
+  const cwd = path.resolve(rawDirectory)
   const file = lessonsFilePath(cwd)
   if (!pathExists(file)) return null
   const base = {
@@ -1894,14 +1930,14 @@ function listWorkspaceLessonGroups(ctx) {
   const groups = []
   let scannedWorkspaces = 0
   for (const workspace of workspaces) {
-    const rawPath = String(workspace?.path ?? '').trim()
+    const rawPath = workspaceDirectory(registry, workspace)
     if (!rawPath) continue
     const cwd = path.resolve(rawPath)
     const key = process.platform === 'win32' ? cwd.toLowerCase() : cwd
     if (seen.has(key)) continue
     seen.add(key)
     scannedWorkspaces += 1
-    const snapshot = workspaceLessonSnapshot(workspace)
+    const snapshot = workspaceLessonSnapshot(workspace, rawPath)
     if (snapshot && (snapshot.entries.length > 0 || snapshot.error)) groups.push(snapshot)
   }
   groups.sort((a, b) => String(b.updatedAt || '').localeCompare(String(a.updatedAt || '')))
@@ -1926,7 +1962,7 @@ function registeredRsiWorkspaces(ctx) {
   const seen = new Set()
   const out = []
   for (const workspace of listed) {
-    const raw = String(workspace?.path ?? '').trim()
+    const raw = workspaceDirectory(registry, workspace)
     if (!raw) continue
     const cwd = path.resolve(raw)
     const key = process.platform === 'win32' ? cwd.toLowerCase() : cwd

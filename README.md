@@ -1,6 +1,6 @@
 # dsh-rsi
 
-DeepSeek Harness 的 RSI（Recursive Self-Improvement）工具包：把 Harness² 的 Propose–Probe–Compose 循环固化为 12 个全局工具，补齐「失败证据自动收集 → 反思任务卡 → 巡检摘要 → 提案审核 → 采纳（冒烟 + 回滚）→ 教训沉淀」闭环。左侧栏只有一个**「RSI 改进」**入口，以铺满主面板宽度的响应式工作台统一展示全局实验总览、跨工作区账本、实时经验教训，以及本机 OpenViking 服务、分类记忆与抽取任务；工作区与账本数据、OpenViking 面板均支持手动刷新。工作区写入限制在 `.rsi` 目录（以及 adopt 允许的 harness 文件）内。
+DeepSeek Harness 的 RSI（Recursive Self-Improvement）工具包：把 Harness² 的 Propose–Probe–Compose 循环固化为 12 个全局工具，补齐「失败证据自动收集 → 反思任务卡 → 巡检摘要 → 提案审核 → 采纳（冒烟 + 回滚）→ 教训沉淀」闭环。左侧栏只有一个**「RSI 改进」**入口，以铺满主面板宽度的响应式工作台统一展示全局实验总览、跨工作区账本、实时经验教训，以及本机 OpenViking 服务、分类记忆与抽取任务；工作区与账本数据、OpenViking 面板均支持手动刷新。支持 DSH 0.3 系列与 0.4 系列：兼容 0.4 将工作区主目录移入默认 Environment（`workspace.path` → `environments.mainDirectory(defaultEnvironmentId)`）的模型变化。工作区写入限制在 `.rsi` 目录（以及 adopt 允许的 harness 文件）内。
 
 ## 工具
 
@@ -112,7 +112,7 @@ node --test "test/*.test.mjs"
 ```
 
 - `test/integration.test.mjs` 用 fake ctx 注册全部 12 工具，覆盖 plan→重复→collect、compare+judge、预算/非法 edits 拒绝、archive/restore、audit、adopt 冒烟回滚与门禁、证据脱敏与 `feedback/message-put` 差评采集，以及只读教训 API 的登记工作区过滤与同源校验、OpenViking 只读接口、自动教训 API 的同源 JSON 校验与动作分发、webServer 晚于 RSI 就绪时的延迟注册和纯 CLI 场景；`test/lessons-auto.test.mjs` 覆盖阈值/冷却/模型失败重试、引用与置信度校验、仅待确认不直写、批准入库与撤回。
-- `test/overview.test.mjs` 覆盖跨工作区聚合：合并 evidence/lessons、给条目打 workspace 标签、排除没有 `.rsi` 的候选；`test/overview-server.test.mjs` 覆盖 Host 路由注册：prefix/path/auth，以及空 ctx 的安全跳过；`test/auto-sync.test.mjs` 覆盖 `rsi-lesson` 成功后自动合并到跨工作区账本。
+- `test/overview.test.mjs` 覆盖跨工作区聚合：合并 evidence/lessons、给条目打 workspace 标签、排除没有 `.rsi` 的候选；`test/overview-server.test.mjs` 覆盖 Host 路由注册：prefix/path/auth，空 ctx 的安全跳过，以及 DSH 0.4 `workspaceRegistry` 通过默认 Environment 解析目录；`test/integration.test.mjs` 还覆盖 0.4 无 `workspace.path` 的教训库读取与客户端 `workspaces`/`environments` 快照映射；`test/auto-sync.test.mjs` 覆盖 `rsi-lesson` 成功后自动合并到跨工作区账本。
 - `test/openviking.test.mjs` 覆盖只读快照聚合、凭证不泄露与请求失败降级；`test/client.test.mjs` 校验只注册一个侧栏入口与一个主页面、全局总览嵌入主页面且旧独立入口已移除、主页面版本、12 工具速查、真实教训加载/刷新/失败/空状态、OpenViking 面板加载/筛选/刷新/失败状态和独立滚动容器布局。
 - 代码按职责拆在 `lib/`：`fsx`（文件与哈希、原子写）、`schema`（参数编译）、`text`、`redact`、`regex-safe`、`rubric`（评分与聚合）、`compose`（组件合成）、`compare`（目录 diff）、`runs`（run 目录与索引）、`audit`（写隔离扫描）、`overview`（跨工作区聚合与账本）、`overview-server`（总览 Host 路由）、`openviking`（只读快照聚合）。不引入任何 npm 依赖。
 
@@ -172,6 +172,7 @@ Harness² 的方法、社区 `dsh-harness2` 在 DSH 里的调用链、成本与�
 
 ## 版本
 
+- 1.11.0：适配 DSH 0.4.0-rc.1 的工作区目录模型。服务端教训读取与跨工作区总览不再假设 `workspace.path` 存在，而是优先兼容旧路径，再从 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 解析默认 Environment 的主目录；客户端教训面板从 `workspaces` 的 `defaultEnvironmentId` 与 `environments` 快照的 `resources[0].path` 映射出工作区目录；`engines.dsh` 扩为 `>=0.3.0-rc.2 <0.5.0-0`。保留 0.3 旧字段回退，新增 DSH 0.4 兼容回归测试，版本号 1.11.0。
 - 1.10.0：新增基于当前默认模型与真实失败证据的自动教训提炼器；自动提炼只生成待确认候选，支持在 RSI 页面确认入库、忽略、撤回与立即提炼，保留证据引用、脱敏、阈值/冷却与模型失败重试；补自动提炼单测与同源动作 API 测试，版本号 1.10.0。
 - 1.9.0：全宽重设计「RSI 改进」主页面，去掉 `1160px` 居中内容列；顶部增加分区快捷按钮与通栏底板，实验总览保留固定高度但收窄列表列上限，把加宽的横向空间让给详情；经验教训与 OpenViking 记忆等宽并排为数据双栏，各自限制高度并在栏内滚动，记忆卡片采用 `240px` 最小宽度以在中宽桌面保持两列，自改进闭环与快速开始并排为非对称指引双栏，工具速查固定双栏；在 1380px / 1100px / 900px / 760px 断点折叠，保持所有原有功能和独立滚动；补全宽 CSS、分栏结构、受限滚动与导航回归测试，版本号 1.9.0。
 - 1.8.0：合并两个冗余侧栏菜单：移除独立「RSI 总览」注册，将其实验总览与账本嵌入唯一入口「RSI 改进」主页面，保留全局总览的筛选/详情/同步、实时经验教训、OpenViking 只读面板和会话侧栏；补单入口与嵌入布局回归测试。

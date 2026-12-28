@@ -518,3 +518,65 @@ test('自动教训 API 仅接受同源 JSON 的批准/忽略/撤回/立即提炼
   assert.equal(response.status, 400)
   fs.rmSync(cwd, { recursive: true, force: true })
 })
+
+test('DSH 0.4 工作区无 path 时通过默认环境解析教训目录，失效环境不影响其他工作区', async () => {
+  const root = workspace()
+  const withLessons = path.join(root, 'environment-project')
+  const missing = path.join(root, 'missing-environment-project')
+  fs.mkdirSync(path.join(withLessons, '.rsi', 'memory'), { recursive: true })
+  fs.mkdirSync(missing, { recursive: true })
+  fs.writeFileSync(path.join(withLessons, '.rsi', 'memory', 'harness-lessons.md'), [
+    '# Harness 教训库',
+    '',
+    '## 2026-12-28T09:00:00.000Z · dsh-0.4',
+    '',
+    '工作区目录应从默认环境的主目录解析。',
+    '',
+  ].join('\n'), 'utf8')
+
+  const registered = []
+  const registry = {
+    list: () => [
+      // DSH 0.4 shapes: no `path` on either Workspace or Environment.
+      { id: 'w-env', title: '环境项目', defaultEnvironmentId: 'env-main' },
+      { id: 'w-missing', title: '失效环境', defaultEnvironmentId: 'env-missing' },
+    ],
+    environments: {
+      mainDirectory(id) {
+        if (id === 'env-main') return withLessons
+        throw new Error('environment unavailable')
+      },
+    },
+  }
+  try {
+    makeCtx({
+      get(name) {
+        if (name === 'webServer') {
+          return { register(candidate) { registered.push(candidate); return () => {} } }
+        }
+        if (name === 'workspaceRegistry') return registry
+        return undefined
+      },
+      effect(fn) { return fn() },
+    })
+    const route = registered.find((candidate) => candidate.path === '/rsi/api')
+    assert.ok(route)
+    const headers = { 'x-rsi-client': '1', 'sec-fetch-site': 'same-origin' }
+    const response = await route.resource(new Request('http://placeholder/rsi/api/lessons', { headers }))
+    assert.equal(response.status, 200)
+    const payload = await response.json()
+    assert.equal(payload.ok, true)
+    assert.equal(payload.data.scannedWorkspaces, 1, '只有能解析到目录的工作区才计入扫描')
+    assert.equal(payload.data.workspaceCount, 1, '失效环境不应导致其他环境的教训丢失')
+    assert.equal(payload.data.totalEntries, 1)
+    assert.equal(payload.data.workspaces[0].workspaceId, 'w-env')
+    assert.equal(payload.data.workspaces[0].path, path.resolve(withLessons))
+    assert.equal(payload.data.workspaces[0].entries[0].tag, 'dsh-0.4')
+    const autoGroup = payload.data.auto.find((item) => item.id === 'w-env')
+    assert.ok(autoGroup, '自动教训面板也应拿到同一环境目录')
+    assert.equal(autoGroup.path, path.resolve(withLessons))
+    assert.equal(payload.data.auto.some((item) => item.id === 'w-missing'), false)
+  } finally {
+    fs.rmSync(root, { recursive: true, force: true })
+  }
+})

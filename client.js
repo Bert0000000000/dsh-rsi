@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const RSI_VERSION = '1.10.0'
+    const RSI_VERSION = '1.11.0'
 
     const SECTION_LINKS = [
       { id: 'rsi-overview', label: '实验总览' },
@@ -1468,6 +1468,28 @@ var React = require('react');
         }
         try {
           var service = ctx && typeof ctx.get === 'function' ? ctx.get('workspaces') : null;
+          var environmentPaths = {};
+          try {
+            var environmentSource = service && service.environments;
+            var environmentSnapshot = environmentSource && typeof environmentSource.getSnapshot === 'function'
+              ? environmentSource.getSnapshot()
+              : environmentSource;
+            var environmentItems = environmentSnapshot && Array.isArray(environmentSnapshot.items)
+              ? environmentSnapshot.items
+              : Array.isArray(environmentSnapshot) ? environmentSnapshot : [];
+            for (var envIndex = 0; envIndex < environmentItems.length; envIndex += 1) {
+              var environment = environmentItems[envIndex];
+              if (!environment || typeof environment !== 'object') continue;
+              var environmentId = environment.environmentId || environment.id;
+              var resources = environment.resources;
+              var mainResource = Array.isArray(resources) ? resources[0] : null;
+              if (environmentId && mainResource && typeof mainResource.path === 'string') {
+                environmentPaths[String(environmentId)] = mainResource.path;
+              }
+            }
+          } catch (error) {
+            /* DSH 0.3 has no environments store; its workspaces still carry path */
+          }
           var source = service && service.list;
           var snapshot = source && typeof source.getSnapshot === 'function' ? source.getSnapshot() : source;
           var items = snapshot && Array.isArray(snapshot.items) ? snapshot.items : Array.isArray(snapshot) ? snapshot : [];
@@ -1477,7 +1499,22 @@ var React = require('react');
             push(item.path);
             push(item.directory);
             push(item.cwd);
-            if (item.workspace && typeof item.workspace === 'object') push(item.workspace.path);
+            // DSH 0.4 workspace projections expose defaultEnvironmentId and
+            // no path. Resolve its primary directory from the environments
+            // snapshot, matching dsh-client-ui-workspace's mainFolder().
+            if (item.defaultEnvironmentId && environmentPaths[String(item.defaultEnvironmentId)]) {
+              push(environmentPaths[String(item.defaultEnvironmentId)]);
+            }
+            if (item.environmentId && environmentPaths[String(item.environmentId)]) {
+              push(environmentPaths[String(item.environmentId)]);
+            }
+            if (item.workspace && typeof item.workspace === 'object') {
+              push(item.workspace.path);
+              var nestedEnvironmentId = item.workspace.defaultEnvironmentId || item.workspace.environmentId;
+              if (nestedEnvironmentId && environmentPaths[String(nestedEnvironmentId)]) {
+                push(environmentPaths[String(nestedEnvironmentId)]);
+              }
+            }
           }
         } catch (error) {
           /* the Host still falls back to its own workspace registry */
