@@ -17,7 +17,7 @@ DeepSeek Harness 的 RSI（Recursive Self-Improvement）工具包：把 Harness�
 | `rsi-evidence` | 读取自动收集的失败证据（列文件 / 按文件读最近记录） |
 | `rsi-propose` | 基于证据起草提案写入 `.rsi/proposals/<ts>-<slug>.md` 并登记 `index.json`（`draft`）；`basedOnEvidence` 为空直接拒绝 |
 | `rsi-review` | 审核提案：`list` / `approve` / `reject`，改状态并同步改写提案 md 的状态行 |
-| `rsi-lesson` | 教训库：`add` 追加（正文去重）、`list` 读取最近条目；`rsi-adopt` 采纳时也会自动追加 |
+| `rsi-lesson` | 教训库：`add` 追加（正文去重）、`list` 读取最近条目、`candidates` 查看自动候选；Agent 可用 `approve` / `reject` 写明理由自主裁决，`undo` 撤回自动受管条目；`rsi-adopt` 采纳时也会自动追加 |
 
 ## 实验生命周期（B 批）
 
@@ -60,13 +60,20 @@ session/event（差评 message-put）┘        │
 - 水位与冷却记在 `.rsi/state/reflection.json`：反思按会话隔离，摘要用已消化清单（`digestConsumed[]`）判定未消化卡片。状态文件损坏会转存 `.corrupt-<stamp>.json` 并在 `rsi-status` 的 `stateError` 中告警。
 - 证据写入前经 `redactSecrets` 脱敏（OpenAI/AWS/GitHub/Slack 令牌、JWT、`Bearer` 头、`api_key|token|secret|password` 赋值），再按 500 字符截断；证据文件超 200 行或 200KB 时轮转 `.1.jsonl`。
 - 反思卡与巡检摘要只做提示与证据摘要，不自动改任何 harness 文件；采纳必须经过 `rsi-review approve` + `rsi-adopt`。
-- 本版的面板是只读总览 + 账本，不含实时审核/采纳按钮；审核与采纳仍在对话里用 `rsi-review` / `rsi-adopt` 完成。
+- 总览与账本面板保持只读，提案审核与采纳仍在对话里用 `rsi-review` / `rsi-adopt` 完成；自动教训面板的批准/拒绝/撤回只作用于模型提炼的经验条目，不是 harness 改动采纳。
 
-## 自动教训提炼（1.10.0）
+## 自动教训提炼与 Agent 自主审阅（1.13.0，默认）
 
-除了上面的确定性反思，RSI 现在可以像记忆插件一样用大模型自动「总结经验」：每当 RSI 宿主就绪、以及每个回合结束，会扫描已登记工作区的 `.rsi/evidence/*.jsonl`；同一工作区新增至少 3 条未消化失败证据、距上次尝试至少 5 分钟（或手动点「立即提炼」）时，用 DSH 当前默认模型做一次独立短调用，输出若干条**待确认候选教训**（标题、标签、触发条件、建议动作、原因、自评置信度和证据引用）。
+除了上面的确定性反思，RSI 会像记忆插件一样用大模型自动「总结经验」，但把最终裁决也交给 Agent：每当 RSI 宿主就绪、以及每个回合结束，会扫描已登记工作区的 `.rsi/evidence/*.jsonl`；同一工作区新增至少 3 条未消化失败证据、距上次尝试至少 5 分钟（或手动点「立即提炼」）时，依次做两次独立短调用：
 
-自动提炼与记忆插件的区别是保留验证门禁：模型输出会校验引用必须是本批真实证据、置信度达到门槛、已脱敏并去重；候选写入 `.rsi/state/lessons-auto.json`，**不会直接修改教训库或 harness**。在「RSI 改进 → 经验教训」顶部的「自动教训提炼」面板中，用户可以查看每个工作区的候选与证据，点「确认入库」后才会追加受管条目 `## <时间> · auto-<tag>` 到 `.rsi/memory/harness-lessons.md`；「忽略」仅标记候选，已入库的自动条目可「撤回」（只删除仍与状态一致的自动受管块）。模型自评置信度不是验证结论；`rsi-adopt` 的机器评分、冒烟与回滚仍是 harness 改动的唯一采纳门禁。模型超时或输出不合法时保留待处理证据、记录脱敏错误，冷却后自动重试；可传入 `lessonsAuto.enabled: false` 关闭。独立调用可能产生模型 Token 消耗；若当前没有默认模型，会记录错误而不会写入候选。
+1. **提炼**：用 DSH 当前默认模型从失败证据生成候选经验（标题、标签、触发条件、建议动作、原因、自评置信度、证据引用）。
+2. **审阅**：把候选与原始证据交给另一个独立调用，提示词不继承提炼器的「值得入库」结论；按可复现、动作具体、证据充分、非泛泛建议等标准逐条明确 `approve` 或 `reject`，并给出决策理由。只有明确批准且通过校验的候选才自动追加受管条目 `## <时间> · auto-<tag>` 到 `.rsi/memory/harness-lessons.md`，同时记录 `decidedBy: agent`、`decisionNote` 和证据引用。
+
+自动流程默认开启，不再要求用户逐条确认：`lessonsAuto.reviewMode` 默认为 `agent`；需要人工把关时可显式设为 `manual`，此时只生成待确认候选，在面板点「确认入库」或「忽略」。两种模式下均保留可追溯与纠错：候选与拒绝记录保存在 `.rsi/state/lessons-auto.json`，在「RSI 改进 → 经验教训 → 自动教训提炼」可看到已入库/已拒绝、Agent 决策理由与证据；已入库的自动条目可点「撤回」或让 Agent 用 `rsi-lesson action=undo`（只删除仍与状态一致的自动受管块，不动手工教训）。
+
+安全边界：模型引用必须是本批真实证据，候选会脱敏、去重、校验置信度；审阅模型或提炼模型超时/输出不合法时不入库、不消费证据，冷却后重试。自动入库的是**操作经验**，自评置信度不是验证结论；`rsi-adopt` 的机器评分、冒烟与回滚仍是 harness/技能/配置改动的唯一采纳门禁，自动教训流程不会直接改这些文件。可传入 `lessonsAuto.enabled: false` 关闭；独立调用会产生 Token 消耗，若当前没有默认模型则记录错误，不写入候选。
+
+历史积压也由 Agent 自主清偿：升级前 `manual` 模式留下的 pending 不会永久等待用户确认。在 `agent` 模式下，即使没有新的失败证据，后台也会按 `lessonsAuto.reviewBatchSize`（默认 12、范围 4–20）分批复审全部 pending；较新的候选优先，每批完成后立即落盘并刷新教训库。与已入库教训标题重复的旧候选不调用模型，直接以可审计理由拒绝。模型审阅失败时已落盘批次保留、未处理项继续 pending，在冷却窗口后自动重试；复审不会把任何证据标记为已消费，也不改变 `manual` 模式的人工待确认行为。面板同时展示 `backlogReviewed`、批准/拒绝批次数和剩余量。
 
 ## 全局总览与跨工作区经验账本
 
@@ -111,9 +118,9 @@ session/event（差评 message-put）┘        │
 node --test "test/*.test.mjs"
 ```
 
-- `test/integration.test.mjs` 用 fake ctx 注册全部 12 工具，覆盖 plan→重复→collect、compare+judge、预算/非法 edits 拒绝、archive/restore、audit、adopt 冒烟回滚与门禁、证据脱敏与 `feedback/message-put` 差评采集，以及只读教训 API 的登记工作区过滤与同源校验、OpenViking 只读接口、自动教训 API 的同源 JSON 校验与动作分发、webServer 晚于 RSI 就绪时的延迟注册和纯 CLI 场景；`test/lessons-auto.test.mjs` 覆盖阈值/冷却/模型失败重试、引用与置信度校验、仅待确认不直写、批准入库与撤回。
+- `test/integration.test.mjs` 用 fake ctx 注册全部 12 工具，覆盖 plan→重复→collect、compare+judge、预算/非法 edits 拒绝、archive/restore、audit、adopt 冒烟回滚与门禁、证据脱敏与 `feedback/message-put` 差评采集，以及只读教训 API 的登记工作区过滤与同源校验、OpenViking 只读接口、自动教训 API 的同源 JSON 校验与动作分发、Agent 用 `rsi-lesson candidates/approve/reject/undo` 自主检视与裁决、webServer 晚于 RSI 就绪时的延迟注册和纯 CLI 场景；`test/lessons-auto.test.mjs` 覆盖阈值/冷却/模型失败重试、引用与置信度校验、默认两阶段自主审阅（明确批准才入库、较弱项自动拒绝）、审阅失败/格式错误不消费证据、默认不落 pending/人工模式兼容、历史 pending 无新证据时的分批自主复审、重复标题直拒、批次失败保留进度与冷却后继续、新证据处理后续审旧队列、批准入库与撤回。
 - `test/overview.test.mjs` 覆盖跨工作区聚合：合并 evidence/lessons、给条目打 workspace 标签、排除没有 `.rsi` 的候选；`test/overview-server.test.mjs` 覆盖 Host 路由注册：prefix/path/auth，空 ctx 的安全跳过，以及 DSH 0.4 `workspaceRegistry` 通过默认 Environment 解析目录；`test/integration.test.mjs` 还覆盖 0.4 无 `workspace.path` 的教训库读取与客户端 `workspaces`/`environments` 快照映射；`test/auto-sync.test.mjs` 覆盖 `rsi-lesson` 成功后自动合并到跨工作区账本。
-- `test/openviking.test.mjs` 覆盖只读快照聚合、凭证不泄露与请求失败降级；`test/client.test.mjs` 校验只注册一个侧栏入口与一个主页面、全局总览嵌入主页面且旧独立入口已移除、主页面版本、12 工具速查、真实教训加载/刷新/失败/空状态、OpenViking 面板加载/筛选/刷新/失败状态和独立滚动容器布局。
+- `test/openviking.test.mjs` 覆盖只读快照聚合、凭证不泄露与请求失败降级；`test/client.test.mjs` 校验只注册一个侧栏入口与一个主页面、全局总览嵌入主页面且旧独立入口已移除、主页面版本、12 工具速查、真实教训加载/刷新/失败/空状态、手动模式待确认按钮与默认 Agent 模式的已入库/已拒绝理由和撤回展示、OpenViking 面板加载/筛选/刷新/失败状态和独立滚动容器布局。
 - 代码按职责拆在 `lib/`：`fsx`（文件与哈希、原子写）、`schema`（参数编译）、`text`、`redact`、`regex-safe`、`rubric`（评分与聚合）、`compose`（组件合成）、`compare`（目录 diff）、`runs`（run 目录与索引）、`audit`（写隔离扫描）、`overview`（跨工作区聚合与账本）、`overview-server`（总览 Host 路由）、`openviking`（只读快照聚合）。不引入任何 npm 依赖。
 
 ## 约束
@@ -172,6 +179,8 @@ Harness² 的方法、社区 `dsh-harness2` 在 DSH 里的调用链、成本与�
 
 ## 版本
 
+- 1.13.0：补齐历史候选的自动清偿：`reviewPendingBacklog()` 在 Agent 模式下按新到旧、每批最多 12 条独立审阅全部 pending，逐批落盘、可中断续跑；与已入库 title 重复的旧候选直接可审计拒绝；无新证据时仍会触发，不消耗 `seenEvidence`；新证据成功处理后也会继续复审旧候选并汇总结果。补齐 `reviewBatchSize` 配置（4–20），教训库去重识别自动条目正文标题；新增 4 个回归测试覆盖批处理、手动模式隔离、重复、失败恢复和两阶段联动，版本号 1.13.0。
+- 1.12.0：自动教训提炼默认进入 **Agent 自主审阅**模式：提炼后追加独立的审阅调用，逐条明确批准或拒绝并记录 `decidedBy: agent` 与 `decisionNote`，通过者自动写入教训库（仍为可撤回的自动受管条目），拒绝项保留可审计记录；`reviewMode: manual` 保留人工确认兼容。新增 `rsi-lesson candidates/approve/reject/undo` 工具动作供 Agent 检视与纠错；教训 UI 展示 Agent 自主模式、决策理由、已拒绝/已撤回，并保留撤回能力；补两阶段审阅、失败不消费证据、工具联动与 UI 回归测试，版本号 1.12.0。
 - 1.11.0：适配 DSH 0.4.0-rc.1 的工作区目录模型。服务端教训读取与跨工作区总览不再假设 `workspace.path` 存在，而是优先兼容旧路径，再从 `workspaceRegistry.environments.mainDirectory(defaultEnvironmentId)` 解析默认 Environment 的主目录；客户端教训面板从 `workspaces` 的 `defaultEnvironmentId` 与 `environments` 快照的 `resources[0].path` 映射出工作区目录；`engines.dsh` 扩为 `>=0.3.0-rc.2 <0.5.0-0`。保留 0.3 旧字段回退，新增 DSH 0.4 兼容回归测试，版本号 1.11.0。
 - 1.10.0：新增基于当前默认模型与真实失败证据的自动教训提炼器；自动提炼只生成待确认候选，支持在 RSI 页面确认入库、忽略、撤回与立即提炼，保留证据引用、脱敏、阈值/冷却与模型失败重试；补自动提炼单测与同源动作 API 测试，版本号 1.10.0。
 - 1.9.0：全宽重设计「RSI 改进」主页面，去掉 `1160px` 居中内容列；顶部增加分区快捷按钮与通栏底板，实验总览保留固定高度但收窄列表列上限，把加宽的横向空间让给详情；经验教训与 OpenViking 记忆等宽并排为数据双栏，各自限制高度并在栏内滚动，记忆卡片采用 `240px` 最小宽度以在中宽桌面保持两列，自改进闭环与快速开始并排为非对称指引双栏，工具速查固定双栏；在 1380px / 1100px / 900px / 760px 断点折叠，保持所有原有功能和独立滚动；补全宽 CSS、分栏结构、受限滚动与导航回归测试，版本号 1.9.0。

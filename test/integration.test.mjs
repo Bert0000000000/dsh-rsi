@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 import { apply, createRsiApiResource } from '../index.js'
+import { runAutoLessons, normalizeAutoConfig, autoSummary, evidenceId } from '../lib/lessons-auto.js'
 
 function workspace() {
   return fs.mkdtempSync(path.join(os.tmpdir(), 'rsi-it-'))
@@ -578,5 +579,68 @@ test('DSH 0.4 工作区无 path 时通过默认环境解析教训目录，失效
     assert.equal(payload.data.auto.some((item) => item.id === 'w-missing'), false)
   } finally {
     fs.rmSync(root, { recursive: true, force: true })
+  }
+})
+
+test('rsi-lesson 让 agent 自主检视、批准、拒绝与撤回自动候选', async () => {
+  const cwd = workspace()
+  const evidence = ['tool-error', 'tool-error', 'feedback'].map((source, index) => ({
+    ts: `2026-12-21T02:0${index}:00.000Z`,
+    source,
+    tool: 'test',
+    error: `真实失败证据 ${index + 1}`,
+    severity: 1,
+  }))
+  const ids = evidence.map(evidenceId)
+  const reply = (firstTitle) => JSON.stringify([
+    { title: '保留原始报错上下文', tag: 'error-handling', trigger: '包装失败结果时', action: '保留原始错误并补充上下文', reason: '多次失败提示被摘要隐藏', evidenceRefs: ids, confidence: 0.9 },
+    { title: firstTitle, tag: 'retry-policy', trigger: '上游持续失败时', action: '停止重复提交并报告原因', reason: '重复证据表明失败未改变', evidenceRefs: ids, confidence: 0.8 },
+  ])
+  try {
+    await runAutoLessons(cwd, {
+      config: normalizeAutoConfig({ reviewMode: 'manual' }),
+      evidence,
+      now: () => '2026-12-21T02:00:00.000Z',
+      callModel: async () => reply('泛泛重试'),
+    })
+    const { tools } = makeCtx()
+    try {
+      await call(tools, 'rsi-lesson', { cwd, action: 'approve', id: 'lc-does-not-exist', note: '不存在' })
+      assert.fail('不存在的候选必须报错')
+    } catch (error) {
+      assert.match(String(error.message || error), /找不到候选教训/)
+    }
+    const listed = await call(tools, 'rsi-lesson', { cwd, action: 'candidates', status: 'pending' })
+    assert.equal(listed.added, false)
+    assert.equal(listed.total, 2)
+    assert.equal(listed.entries.length, 2)
+    assert.ok(listed.entries.every((item) => item.status === 'pending' && item.decidedBy === ''))
+    const approvedTarget = listed.entries.find((item) => item.title.includes('保留原始报错上下文'))
+    const rejectedTarget = listed.entries.find((item) => item.title.includes('泛泛重试'))
+    assert.ok(approvedTarget && rejectedTarget)
+    const approved = await call(tools, 'rsi-lesson', { cwd, action: 'approve', id: approvedTarget.id, note: '三次证据支持，动作具体可执行' })
+    assert.equal(approved.added, true)
+    assert.equal(approved.entries[0].status, 'approved')
+    assert.equal(approved.entries[0].decidedBy, 'agent')
+    assert.match(approved.note, /已由 agent 自主批准并写入教训库/)
+    const rejected = await call(tools, 'rsi-lesson', { cwd, action: 'reject', id: rejectedTarget.id, note: '与已有重试策略重复且未提出新动作' })
+    assert.equal(rejected.added, false)
+    assert.equal(rejected.entries[0].status, 'rejected')
+    assert.equal(rejected.entries[0].decidedBy, 'agent')
+    let summary = autoSummary(cwd)
+    assert.deepEqual(summary.counts, { pending: 0, approved: 1, rejected: 1, withdrawn: 0 })
+    const lessonText = fs.readFileSync(path.join(cwd, '.rsi', 'memory', 'harness-lessons.md'), 'utf8')
+    assert.match(lessonText, /保留原始报错上下文/)
+    assert.doesNotMatch(lessonText, /泛泛重试/)
+    const undone = await call(tools, 'rsi-lesson', { cwd, action: 'undo', id: approvedTarget.id })
+    assert.equal(undone.entries[0].status, 'withdrawn')
+    summary = autoSummary(cwd)
+    assert.deepEqual(summary.counts, { pending: 0, approved: 0, rejected: 1, withdrawn: 1 })
+    assert.doesNotMatch(fs.readFileSync(path.join(cwd, '.rsi', 'memory', 'harness-lessons.md'), 'utf8'), /保留原始报错上下文/)
+    const all = await call(tools, 'rsi-lesson', { cwd, action: 'candidates', status: 'all' })
+    assert.equal(all.total, 2)
+    assert.equal(all.entries.length, 2)
+  } finally {
+    fs.rmSync(cwd, { recursive: true, force: true })
   }
 })

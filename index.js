@@ -12,7 +12,7 @@ import { scanWrites } from './lib/audit.js'
 import { syncGlobalLedger } from './lib/overview.js'
 import { registerOverview } from './lib/overview-server.js'
 import { fetchOpenVikingSnapshot } from './lib/openviking.js'
-import { normalizeAutoConfig, runAutoLessons, autoSummary, pendingEvidence, evidenceId, decideCandidate, undoApprovedCandidate, loadAutoState } from './lib/lessons-auto.js'
+import { normalizeAutoConfig, runAutoLessons, autoSummary, pendingEvidence, evidenceId, decideCandidate, undoApprovedCandidate, publicCandidate, loadAutoState, stateFile as autoStateFile } from './lib/lessons-auto.js'
 
 const name = 'rsi-toolkit'
 const inject = ['tools', 'sessions', 'workingDirectory']
@@ -1660,13 +1660,16 @@ function lessonBlocks(text) {
 function lessonTool() {
   return {
     name: 'rsi-lesson',
-    description: 'RSI 教训库：手动追加或列读 <cwd>/.rsi/memory/harness-lessons.md（同一正文去重，不覆盖已有条目）。rsi-adopt 采纳改动时也会自动追加。',
+    description: 'RSI 教训库与自主审议：add 追加已验证教训；list 列读 <cwd>/.rsi/memory/harness-lessons.md；candidates 查看自动提炼候选及证据；approve/reject 由 agent 自主裁决待决候选（批准即写入教训库）；undo 撤回仍由 RSI 管理的已入库自动条目。默认自动提炼会先由独立审阅调用审查，仅通过者入库；本工具供 agent 在需要时补充裁决、修正或撤回，不必询问用户。',
     parameters: {
       cwd: { type: 'string', required: true, description: '工作区绝对路径' },
-      action: { type: 'string', enum: ['add', 'list'], description: 'add 追加一条教训；list 列出最近条目（默认 list）' },
+      action: { type: 'string', enum: ['add', 'list', 'candidates', 'approve', 'reject', 'undo'], description: 'add 追加已验证教训；list 列出教训库；candidates 列候选（可配合 status/limit）；approve 批准待决候选入库；reject 拒绝待决候选；undo 撤回 RSI 管理的已入库候选；省略时为 list' },
       text: { type: 'string', description: '教训正文（add 必填）' },
       tag: { type: 'string', description: '标签（add 可选，默认 manual）' },
       limit: { type: 'number', description: 'list 返回最近多少条（默认 10，最多 50）' },
+      id: { type: 'string', description: '候选 id（approve/reject/undo 必填）' },
+      note: { type: 'string', description: '裁决理由或撤回说明（approve/reject 可选，写入可追溯记录）' },
+      status: { type: 'string', enum: ['pending', 'approved', 'rejected', 'withdrawn', 'all'], description: 'candidates 的状态筛选（默认 pending）' },
     },
     output: {
       schema: {
@@ -1691,6 +1694,34 @@ function lessonTool() {
       const existing = readFileOrNull(abs) ?? ''
       const action = String(args.action ?? 'list')
       const blocks = lessonBlocks(existing)
+      if (['candidates', 'approve', 'reject', 'undo'].includes(action)) {
+        const summary = autoSummary(cwd)
+        if (!summary.available) throw new Error('读取自动提炼队列失败：' + summary.error)
+        if (action === 'candidates') {
+          const status = String(args.status ?? 'pending')
+          if (!['pending', 'approved', 'rejected', 'withdrawn', 'all'].includes(status)) throw new Error('未知 status：' + status + '（支持 pending/approved/rejected/withdrawn/all）')
+          const limit = Math.max(1, Math.min(80, Number(args.limit ?? 30) || 30))
+          const all = status === 'all' ? summary.candidates : summary.candidates.filter((item) => item.status === status)
+          const entries = all.slice(0, limit)
+          const counts = summary.counts
+          return {
+            path: autoStateFile(cwd), action, added: false, total: entries.length, entries,
+            note: '自动提炼队列：待决 ' + counts.pending + '，已入库 ' + counts.approved + '，已拒绝 ' + counts.rejected + '，已撤回 ' + counts.withdrawn + '；本次显示 ' + entries.length + ' 条（' + status + '）。agent 可直接用 approve/reject 自主裁决并写明 note。',
+          }
+        }
+        const id = String(args.id ?? '').trim()
+        if (!id) throw new Error(action + ' 需要 id')
+        if (action === 'undo') {
+          const entry = publicCandidate(undoApprovedCandidate(cwd, id))
+          return { path: autoStateFile(cwd), action, added: false, total: 1, entries: [entry], note: '已撤回 RSI 管理的自动教训条目 ' + id + '；候选状态已标记为 withdrawn。' }
+        }
+        const decided = decideCandidate(cwd, id, action, { note: String(args.note ?? ''), actor: 'agent' })
+        const entry = publicCandidate(decided)
+        return {
+          path: autoStateFile(cwd), action, added: action === 'approve', total: 1, entries: [entry],
+          note: (action === 'approve' ? '已由 agent 自主批准并写入教训库：' : '已由 agent 自主拒绝：') + entry.title + '（' + id + '）。理由：' + (entry.decisionNote || '（未提供）'),
+        }
+      }
       if (action === 'add') {
         const text = String(args.text ?? '').trim()
         if (!text) throw new Error('text 不能为空（add）')
@@ -1705,7 +1736,7 @@ function lessonTool() {
         writeFileSafe(cwd, path.join('.rsi', 'memory', 'harness-lessons.md'), (existing ? existing.replace(/\n+$/, '\n') + '\n' : header) + entry)
         return { path: abs, action, added: true, total: blocks.length + 1, entries: [], note: '教训已追加（标签 ' + tag + '），当前共 ' + (blocks.length + 1) + ' 条：' + abs }
       }
-      if (action !== 'list') throw new Error('未知 action：' + action + '（支持 add/list）')
+      if (action !== 'list') throw new Error('未知 action：' + action + '（支持 add/list/candidates/approve/reject/undo）')
       const limit = Math.max(1, Math.min(50, Number(args.limit ?? 10) || 10))
       const entries = blocks.slice(-limit).map((block) => ({ ts: block.ts, tag: block.tag, text: block.text.length > 300 ? block.text.slice(0, 300) + '…' : block.text }))
       return {
@@ -1973,14 +2004,14 @@ function registeredRsiWorkspaces(ctx) {
   return out
 }
 
-function listWorkspaceAutoGroups(ctx) {
+function listWorkspaceAutoGroups(ctx, reviewMode = 'agent') {
   return registeredRsiWorkspaces(ctx)
     .filter((workspace) => pathExists(path.join(workspace.path, '.rsi')))
-    .map((workspace) => ({ ...workspace, ...autoSummary(workspace.path) }))
+    .map((workspace) => ({ ...workspace, ...autoSummary(workspace.path, reviewMode) }))
 }
 
-function findAutoGroup(ctx, workspaceId) {
-  const group = listWorkspaceAutoGroups(ctx).find((item) => item.id === String(workspaceId || '')) || null
+function findAutoGroup(ctx, workspaceId, reviewMode = 'agent') {
+  const group = listWorkspaceAutoGroups(ctx, reviewMode).find((item) => item.id === String(workspaceId || '')) || null
   if (!group) throw new Error('未找到已登记且含 .rsi 的工作区：' + String(workspaceId || ''))
   return group
 }
@@ -1990,6 +2021,8 @@ function autoApiError(error) {
 }
 
 function createRsiApiResource(ctx, options = {}) {
+  const reviewMode = options.reviewMode === 'manual' ? 'manual' : 'agent'
+  const readAuto = (cwd) => autoSummary(cwd, reviewMode)
   return async (request) => {
     if (!request || !['GET', 'HEAD', 'POST'].includes(request.method)) {
       return rsiApiJson(405, { ok: false, error: 'method not allowed' })
@@ -2014,19 +2047,19 @@ function createRsiApiResource(ctx, options = {}) {
       } catch (error) { return autoApiError(error) }
       const action = String(body.action || '')
       try {
-        const group = findAutoGroup(ctx, body.workspaceId)
+        const group = findAutoGroup(ctx, body.workspaceId, reviewMode)
         if (action === 'approve' || action === 'reject') {
           const candidate = decideCandidate(group.path, body.id, action, { note: body.note || '' })
-          return rsiApiJson(200, { ok: true, data: { candidate, auto: autoSummary(group.path) } })
+          return rsiApiJson(200, { ok: true, data: { candidate, auto: readAuto(group.path) } })
         }
         if (action === 'undo') {
           const candidate = undoApprovedCandidate(group.path, body.id)
-          return rsiApiJson(200, { ok: true, data: { candidate, auto: autoSummary(group.path) } })
+          return rsiApiJson(200, { ok: true, data: { candidate, auto: readAuto(group.path) } })
         }
         if (action === 'run') {
           if (typeof options.runAuto !== 'function') return rsiApiJson(503, { ok: false, error: '自动教训提炼暂不可用：LLM 服务尚未就绪' })
           const result = await options.runAuto(group.path)
-          return rsiApiJson(200, { ok: true, data: { result, auto: autoSummary(group.path) } })
+          return rsiApiJson(200, { ok: true, data: { result, auto: readAuto(group.path) } })
         }
         return rsiApiJson(400, { ok: false, error: '未知 action：' + action })
       } catch (error) { return autoApiError(error) }
@@ -2050,7 +2083,7 @@ function createRsiApiResource(ctx, options = {}) {
         data.workspaceCount = data.workspaces.length
         data.totalEntries = data.workspaces.reduce((sum, item) => sum + (Number(item.count) || 0), 0)
       }
-      data.auto = listWorkspaceAutoGroups(ctx)
+      data.auto = listWorkspaceAutoGroups(ctx, reviewMode)
       if (workspaceId) data.auto = data.auto.filter((item) => item.id === workspaceId)
       data.autoCounts = data.auto.reduce((sum, item) => {
         for (const key of ['pending', 'approved', 'rejected', 'withdrawn']) sum[key] += Number(item.counts?.[key]) || 0
@@ -2141,7 +2174,7 @@ export function apply(ctx, pluginConfig = {}) {
     ctx.inject(['webServer'], (scope) => {
       const web = typeof scope.get === 'function' ? scope.get('webServer') : undefined
       if (!web || typeof web.register !== 'function' || typeof scope.effect !== 'function') return
-      const resource = createRsiApiResource(ctx, { runAuto: autoRunner })
+      const resource = createRsiApiResource(ctx, { runAuto: autoRunner, reviewMode: autoConfig.reviewMode })
       scope.effect(() => web.register({ kind: 'prefix', path: RSI_API_PREFIX, resource, auth: 'required' }))
     })
   }

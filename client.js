@@ -7,7 +7,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react')
     const h = React.createElement
-    const RSI_VERSION = '1.11.0'
+    const RSI_VERSION = '1.13.0'
 
     const SECTION_LINKS = [
       { id: 'rsi-overview', label: '实验总览' },
@@ -183,7 +183,8 @@ window.__ModuleLoader__.load({
 .rsi-auto-meta{color:var(--dsw-alias-label-secondary);font-size:10.5px;line-height:1.6;overflow-wrap:anywhere}
 .rsi-auto-error{margin:0;padding:8px 10px;border:1px solid var(--dsw-alias-state-error-primary);border-radius:8px;color:var(--dsw-alias-state-error-primary);font-size:11px;line-height:1.6;overflow-wrap:anywhere}
 .rsi-candidate{display:flex;flex-direction:column;gap:6px;padding:11px 12px;border:1px solid var(--dsw-alias-border-l1);border-radius:9px;background:var(--dsw-alias-bg-base);min-width:0}
-.rsi-candidate.is-approved{border-color:var(--dsw-alias-state-success-primary)}
+ .rsi-candidate.is-approved{border-color:var(--dsw-alias-state-success-primary)}
+ .rsi-candidate.is-rejected,.rsi-candidate.is-withdrawn{opacity:.78}
 .rsi-candidate-head{display:flex;align-items:flex-start;justify-content:space-between;flex-wrap:wrap;gap:6px 10px}
 .rsi-candidate-title{font-size:12px;font-weight:650;line-height:1.55;color:var(--dsw-alias-label-primary);min-width:0;overflow-wrap:anywhere}
 .rsi-candidate-actions{display:flex;align-items:center;gap:6px;flex:none}
@@ -506,6 +507,7 @@ window.__ModuleLoader__.load({
 
     function RsiAutoLessons({ groups, onAction }) {
       const list = Array.isArray(groups) ? groups : []
+      const manualOnly = list.length > 0 && list.every((group) => group.reviewMode === 'manual')
       const [busy, setBusy] = React.useState('')
       const [error, setError] = React.useState('')
       const act = async (key, payload) => {
@@ -515,11 +517,17 @@ window.__ModuleLoader__.load({
         try { await onAction(payload) } catch (err) { setError(err && err.message ? err.message : String(err)) } finally { setBusy('') }
       }
       const rows = list.map((group) => {
-        const pending = (group.candidates || []).filter((c) => c.status === 'pending')
-        const approved = (group.candidates || []).filter((c) => c.status === 'approved')
+        const candidates = group.candidates || []
+        const pending = candidates.filter((c) => c.status === 'pending')
+        const approved = candidates.filter((c) => c.status === 'approved')
         const counts = group.counts || {}
+        const lastRun = group.lastRun || null
+        const agentMode = group.reviewMode !== 'manual'
         const runKey = 'run:' + group.id
-        const visible = [...pending, ...approved]
+        const visible = agentMode
+          ? candidates.filter((c) => ['pending', 'approved', 'rejected', 'withdrawn'].includes(c.status)).slice(0, 8)
+          : [...pending, ...approved]
+        const statusLabel = { pending: '待确认', approved: '已入库', rejected: '已拒绝', withdrawn: '已撤回' }
         return h(
           'div',
           { className: 'rsi-auto-group', key: String(group.id || group.path) },
@@ -532,6 +540,7 @@ window.__ModuleLoader__.load({
               { className: 'rsi-auto-group-actions' },
               h('span', { className: 'rsi-auto-badge ' + (pending.length ? 'is-pending' : '') }, pending.length + ' 条待确认'),
               h('span', { className: 'rsi-auto-badge' }, (counts.approved || 0) + ' 条已入库'),
+              (counts.rejected || 0) ? h('span', { className: 'rsi-auto-badge is-rejected' }, counts.rejected + ' 条已拒绝') : null,
               onAction
                 ? h('button', {
                     type: 'button',
@@ -549,6 +558,7 @@ window.__ModuleLoader__.load({
           group.available
             ? h('p', { className: 'rsi-auto-meta' },
                 group.lastSuccessAt ? '最近提炼：' + formatLessonTime(group.lastSuccessAt) : '尚未提炼',
+                lastRun && lastRun.backlogReviewed > 0 ? ' · 历史复审 ' + lastRun.backlogReviewed + ' 条（批准 ' + lastRun.backlogApproved + ' / 拒绝 ' + lastRun.backlogRejected + '）' : '',
                 group.lastError ? ' · 最近错误：' + group.lastError : '')
             : null,
           visible.length
@@ -557,7 +567,7 @@ window.__ModuleLoader__.load({
                 const click = (action) => act('candidate:' + group.id + ':' + c.id, { workspaceId: group.id, action, id: c.id })
                 return h(
                   'article',
-                  { className: 'rsi-candidate ' + (c.status === 'approved' ? 'is-approved' : ''), key: c.id },
+                  { className: 'rsi-candidate ' + (c.status === 'approved' ? 'is-approved' : c.status === 'rejected' ? 'is-rejected' : c.status === 'withdrawn' ? 'is-withdrawn' : ''), key: c.id },
                   h(
                     'div',
                     { className: 'rsi-candidate-head' },
@@ -565,12 +575,14 @@ window.__ModuleLoader__.load({
                     h(
                       'div',
                       { className: 'rsi-candidate-actions' },
-                      h('span', { className: 'rsi-auto-badge ' + (c.status === 'pending' ? 'is-pending' : '') }, c.status === 'approved' ? '已入库' : '待确认'),
+                      h('span', { className: 'rsi-auto-badge ' + (c.status === 'pending' ? 'is-pending' : 'is-' + c.status) }, statusLabel[c.status] || c.status),
                       c.status === 'pending'
                         ? h(React.Fragment, null,
                             h('button', { type: 'button', className: 'rsi-auto-btn is-primary', disabled: Boolean(busy), onClick: () => click('approve') }, working ? '处理中…' : '确认入库'),
                             h('button', { type: 'button', className: 'rsi-auto-btn is-danger', disabled: Boolean(busy), onClick: () => click('reject') }, '忽略'))
-                        : h('button', { type: 'button', className: 'rsi-auto-btn', disabled: Boolean(busy), onClick: () => click('undo') }, working ? '处理中…' : '撤回'),
+                        : c.status === 'approved'
+                          ? h('button', { type: 'button', className: 'rsi-auto-btn', disabled: Boolean(busy), onClick: () => click('undo') }, working ? '处理中…' : '撤回')
+                          : null,
                     ),
                   ),
                   h('p', null, h('b', null, '触发条件：'), c.trigger || '—'),
@@ -578,6 +590,7 @@ window.__ModuleLoader__.load({
                   h('p', null, h('b', null, '原因：'), c.reason || '—'),
                   h('p', { className: 'rsi-auto-meta' }, '模型自评置信度 ' + Math.round((Number(c.confidence) || 0) * 100) + '%（不是验证结论）'
                     + (c.tag ? ' · 标签 ' + c.tag : '')),
+                  c.decisionNote ? h('p', { className: 'rsi-auto-decision' }, (c.decidedBy === 'agent' ? 'Agent 决策：' : '人工决策：') + c.decisionNote) : null,
                   Array.isArray(c.evidence) && c.evidence.length
                     ? h('details', null,
                         h('summary', null, '查看 ' + c.evidence.length + ' 条证据引用'),
@@ -585,7 +598,9 @@ window.__ModuleLoader__.load({
                     : null,
                 )
               })
-            : group.available ? h('p', { className: 'rsi-auto-empty' }, '暂无待确认或已入库的自动候选。新的失败证据达到阈值后会在回合结束自动提炼，也可以点「立即提炼」。') : null,
+            : group.available ? h('p', { className: 'rsi-auto-empty' }, agentMode
+                ? '暂无自动候选。新的失败证据达到阈值后会触发 Agent 独立审阅，通过即入库；也可以点「立即提炼」。'
+                : '暂无待确认或已入库的自动候选。新的失败证据达到阈值后会在回合结束自动提炼，也可以点「立即提炼」。') : null,
         )
       })
       return h(
@@ -596,13 +611,15 @@ window.__ModuleLoader__.load({
           { className: 'rsi-auto-head' },
           h('div', { className: 'rsi-auto-title' },
             h('strong', null, '自动教训提炼'),
-            h('span', { className: 'rsi-auto-badge' }, '待确认后才写入教训库'),
-            h('span', { className: 'rsi-auto-badge' }, '由当前默认模型提炼')),
+            h('span', { className: 'rsi-auto-badge' }, manualOnly ? '人工确认后写入教训库' : 'Agent 自主审阅 · 通过即入库'),
+            h('span', { className: 'rsi-auto-badge' }, manualOnly ? '由当前默认模型提炼' : '提炼与审阅使用独立短调用')),
         ),
         h(
           'div',
           { className: 'rsi-auto-body' },
-          h('p', { className: 'rsi-auto-help' }, '从新的失败证据中自动提炼候选教训，不代表已验证结论；确认后才会追加到下方经验教训，忽略或撤回不会改动 harness 文件。'),
+          h('p', { className: 'rsi-auto-help' }, manualOnly
+            ? '从新的失败证据中自动提炼候选教训，不代表已验证结论；确认后才会追加到下方经验教训，忽略或撤回不会改动 harness 文件。'
+            : '从新的失败证据中自动提炼候选教训，再由独立审阅调用逐条决定入库或拒绝；通过的行动建议自动追加到下方经验教训并可撤回。吸收的是操作经验，不代表已验证结论；不会自动修改 harness、技能或配置。'),
           error ? h('p', { className: 'rsi-auto-error', role: 'alert' }, error) : null,
           rows.length ? rows : h('p', { className: 'rsi-auto-empty' }, '还没有登记工作区产生自动候选。新的失败证据达到阈值后会在回合结束自动提炼。'),
         ),

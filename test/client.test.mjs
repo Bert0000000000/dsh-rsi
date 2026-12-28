@@ -192,7 +192,7 @@ test('主页面从只读接口加载真实教训，渲染条目并支持刷新',
         },
       ],
       auto: [{
-        id: 'w-rsi', title: 'DSH-RSI', path: 'D:\\Projects\\DSH-RSI', available: true,
+        id: 'w-rsi', title: 'DSH-RSI', path: 'D:\\Projects\\DSH-RSI', available: true, reviewMode: 'manual',
         counts: { pending: 1, approved: 0, rejected: 0, withdrawn: 0, total: 1 },
         candidates: [{
           id: 'lc-demo', status: 'pending', title: '调用前核对工具 schema', tag: 'schema', confidence: 0.78,
@@ -249,6 +249,31 @@ test('主页面从只读接口加载真实教训，渲染条目并支持刷新',
   assert.ok(autoText.includes('模型自评置信度 78%'), '置信度必须标明只是模型自评')
   assert.ok(findNode(autoView, (node) => node.type === 'button' && node.props['aria-label'] === '立即提炼 DSH-RSI'), '应提供按工作区立即提炼的按钮')
   assert.ok(findNode(autoView, (node) => node.type === 'button' && textOf(node).includes('确认入库')), '待确认候选应提供确认按钮')
+})
+
+test('自动教训面板在 Agent 模式下展示自主决策、拒绝记录与可撤回入库', () => {
+  const plugin = loadClient(createReactHarness()).plugin
+  const view = plugin.components.RsiAutoLessons({
+    groups: [{
+      id: 'w-agent', title: 'DSH-RSI', available: true, reviewMode: 'agent', lastSuccessAt: '2026-12-21T02:00:00.000Z',
+      counts: { pending: 0, approved: 1, rejected: 1, withdrawn: 1 },
+      lastRun: { status: 'completed', backlogReviewed: 13, backlogApproved: 2, backlogRejected: 11 },
+      candidates: [
+        { id: 'lc-approved', status: 'approved', title: '失败后保留原始上下文', confidence: 0.9, decidedBy: 'agent', decisionNote: '引用具体且动作可执行', evidence: [] },
+        { id: 'lc-rejected', status: 'rejected', title: '泛泛重试', confidence: 0.7, decidedBy: 'agent', decisionNote: '缺少验证性动作', evidence: [] },
+        { id: 'lc-withdrawn', status: 'withdrawn', title: '已撤回的经验', confidence: 0.8, decidedBy: 'agent', decisionNote: '证据不足', evidence: [] },
+      ],
+    }],
+  })
+  const text = textOf(view)
+  assert.ok(text.includes('Agent 自主审阅 · 通过即入库'))
+  assert.ok(text.includes('1 条已入库') && text.includes('1 条已拒绝'))
+  assert.ok(text.includes('历史复审 13 条（批准 2 / 拒绝 11）'), '应展示历史 pending 的自主复审结果')
+  assert.ok(text.includes('Agent 决策：引用具体且动作可执行'), '应展示自主通过的理由')
+  assert.ok(text.includes('Agent 决策：缺少验证性动作'), '应展示自主拒绝的理由')
+  assert.ok(text.includes('已撤回'))
+  assert.equal(findNode(view, (node) => node.type === 'button' && textOf(node).includes('确认入库')), null, 'Agent 自主裁决不留给人工审批')
+  assert.ok(findNode(view, (node) => node.type === 'button' && textOf(node).includes('撤回')), '自主入库的教训仍可由用户撤回')
 })
 
 test('主页面显示教训库读取失败与空状态提示', () => {
